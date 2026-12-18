@@ -20,6 +20,7 @@ import { ShareableLinkDialog } from "@excalidraw/excalidraw/components/Shareable
 import Trans from "@excalidraw/excalidraw/components/Trans";
 import {
   APP_NAME,
+  DEFAULT_SIDEBAR,
   EVENT,
   VERSION_TIMEOUT,
   debounce,
@@ -40,13 +41,14 @@ import {
   GithubIcon,
   XBrandIcon,
   DiscordIcon,
-  ExcalLogo,
+  MagicIcon,
+  brainIcon,
+  save,
   usersIcon,
-  exportToPlus,
   share,
   youtubeIcon,
 } from "@excalidraw/excalidraw/components/icons";
-import { isElementLink } from "@excalidraw/element";
+import { getSceneVersion, isElementLink } from "@excalidraw/element";
 import {
   bumpElementVersions,
   restoreAppState,
@@ -88,7 +90,6 @@ import {
 } from "./app-jotai";
 import {
   FIREBASE_STORAGE_PREFIXES,
-  isExcalidrawPlusSignedUser,
   STORAGE_KEYS,
   SYNC_BROWSER_TABS_TIMEOUT,
 } from "./app_constants";
@@ -102,10 +103,6 @@ import Collab, {
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
 import { AppWelcomeScreen } from "./components/AppWelcomeScreen";
-import {
-  ExportToExcalidrawPlus,
-  exportToExcalidrawPlus,
-} from "./components/ExportToExcalidrawPlus";
 import { TopErrorBoundary } from "./components/TopErrorBoundary";
 
 import {
@@ -147,8 +144,13 @@ import { fontProviders } from "./data/googleFonts";
 
 import "./index.scss";
 
-import { ExcalidrawPlusPromoBanner } from "./components/ExcalidrawPlusPromoBanner";
-import { AppSidebar } from "./components/AppSidebar";
+import {
+  AppSidebar,
+  NIMI_AI_SIDEBAR_TAB,
+  NIMI_DRAWINGS_SIDEBAR_TAB,
+} from "./components/AppSidebar";
+import { NimiShellHost } from "./components/NimiShellHost";
+import { markCanvasEdited } from "./nimi/session-state";
 
 import type { CollabAPI } from "./collab/Collab";
 
@@ -720,11 +722,22 @@ const ExcalidrawWrapper = () => {
     };
   }, [excalidrawAPI]);
 
+  const lastSceneVersionRef = useRef<number | null>(null);
+
   const onChange = (
     elements: readonly OrderedExcalidrawElement[],
     appState: AppState,
     files: BinaryFiles,
   ) => {
+    const nextSceneVersion = getSceneVersion(elements);
+    if (
+      lastSceneVersionRef.current !== null &&
+      nextSceneVersion !== lastSceneVersionRef.current
+    ) {
+      markCanvasEdited();
+    }
+    lastSceneVersionRef.current = nextSceneVersion;
+
     if (collabAPI?.isCollaborating()) {
       collabAPI.syncElements(elements);
     }
@@ -846,6 +859,28 @@ const ExcalidrawWrapper = () => {
     [setShareDialogState],
   );
 
+  const onOpenNimiDrawings = useCallback(() => {
+    excalidrawAPI?.toggleSidebar({
+      name: DEFAULT_SIDEBAR.name,
+      tab: NIMI_DRAWINGS_SIDEBAR_TAB,
+    });
+  }, [excalidrawAPI]);
+
+  const onOpenNimiAI = useCallback(() => {
+    excalidrawAPI?.toggleSidebar({
+      name: DEFAULT_SIDEBAR.name,
+      tab: NIMI_AI_SIDEBAR_TAB,
+    });
+  }, [excalidrawAPI]);
+
+  const onOpenTextToDiagram = useCallback(() => {
+    excalidrawAPI?.updateScene({
+      appState: {
+        openDialog: { name: "ttd", tab: "text-to-diagram" },
+      },
+    });
+  }, [excalidrawAPI]);
+
   // ---------------------------------------------------------------------------
   // onExport — intercepts file save to wait for pending image loads
   // ---------------------------------------------------------------------------
@@ -915,45 +950,6 @@ const ExcalidrawWrapper = () => {
     );
   }
 
-  const ExcalidrawPlusCommand = {
-    label: "Excalidraw+",
-    category: DEFAULT_CATEGORIES.links,
-    predicate: true,
-    icon: <div style={{ width: 14 }}>{ExcalLogo}</div>,
-    keywords: ["plus", "cloud", "server"],
-    perform: () => {
-      window.open(
-        `${
-          import.meta.env.VITE_APP_PLUS_LP
-        }/plus?utm_source=excalidraw&utm_medium=app&utm_content=command_palette`,
-        "_blank",
-      );
-    },
-  };
-  const ExcalidrawPlusAppCommand = {
-    label: "Sign up",
-    category: DEFAULT_CATEGORIES.links,
-    predicate: true,
-    icon: <div style={{ width: 14 }}>{ExcalLogo}</div>,
-    keywords: [
-      "excalidraw",
-      "plus",
-      "cloud",
-      "server",
-      "signin",
-      "login",
-      "signup",
-    ],
-    perform: () => {
-      window.open(
-        `${
-          import.meta.env.VITE_APP_PLUS_APP
-        }?utm_source=excalidraw&utm_medium=app&utm_content=command_palette`,
-        "_blank",
-      );
-    },
-  };
-
   return (
     <div
       style={{ height: "100%" }}
@@ -961,6 +957,10 @@ const ExcalidrawWrapper = () => {
         "is-collaborating": isCollaborating,
       })}
     >
+      <NimiShellHost
+        surfaceTone={editorTheme}
+        excalidrawAPI={excalidrawAPI}
+      />
       <Excalidraw
         fontProviders={fontProviders}
         viewportStatusFrame={viewportStatusFrame}
@@ -975,30 +975,6 @@ const ExcalidrawWrapper = () => {
             toggleTheme: true,
             export: {
               onExportToBackend,
-              renderCustomUI: excalidrawAPI
-                ? (elements, appState, files) => {
-                    return (
-                      <ExportToExcalidrawPlus
-                        elements={elements}
-                        appState={appState}
-                        files={files}
-                        name={excalidrawAPI.getName()}
-                        onError={(error) => {
-                          excalidrawAPI?.updateScene({
-                            appState: {
-                              errorMessage: error.message,
-                            },
-                          });
-                        }}
-                        onSuccess={() => {
-                          excalidrawAPI.updateScene({
-                            appState: { openDialog: null },
-                          });
-                        }}
-                      />
-                    );
-                  }
-                : undefined,
             },
           },
         }}
@@ -1020,22 +996,41 @@ const ExcalidrawWrapper = () => {
           }
         }}
       >
-        {collabAPI && isCollabAvailable && (
-          <Region area="top-right">
-            {/* not while collaborating (the collaborator list needs the
-                room); first to go once it doesn't fit */}
-            {!isCollaborating && (
-              <Region.Item collapse="hide" priority={1} mobile="hide">
-                <ExcalidrawPlusPromoBanner
-                  isSignedIn={isExcalidrawPlusSignedUser}
-                />
-              </Region.Item>
+        <Region area="top-right">
+          <Region.Item collapse="render" priority={5} mobile="hide">
+            {({ collapsed }) => (
+              <button
+                type="button"
+                className="nimi-toolbar-btn"
+                onClick={onOpenNimiDrawings}
+                title="Nimi PC Drawings"
+                aria-label="Nimi PC Drawings"
+              >
+                <span className="nimi-toolbar-btn__icon">{save}</span>
+                {!collapsed && <span>Nimi PC</span>}
+              </button>
             )}
-            {collabError.message && (
-              <Region.Item mobile="hide">
-                <CollabError collabError={collabError} />
-              </Region.Item>
+          </Region.Item>
+          <Region.Item collapse="render" priority={6} mobile="hide">
+            {({ collapsed }) => (
+              <button
+                type="button"
+                className="nimi-toolbar-btn"
+                onClick={onOpenNimiAI}
+                title="Nimi AI Studio"
+                aria-label="Nimi AI Studio"
+              >
+                <span className="nimi-toolbar-btn__icon">{MagicIcon}</span>
+                {!collapsed && <span>AI Studio</span>}
+              </button>
             )}
+          </Region.Item>
+          {collabAPI && isCollabAvailable && collabError.message && (
+            <Region.Item mobile="hide">
+              <CollabError collabError={collabError} />
+            </Region.Item>
+          )}
+          {collabAPI && isCollabAvailable && (
             <Region.Item collapse="render" priority={10} mobile="hide">
               {({ collapsed }) => (
                 <LiveCollaborationTrigger
@@ -1048,38 +1043,27 @@ const ExcalidrawWrapper = () => {
                 />
               )}
             </Region.Item>
-          </Region>
-        )}
+          )}
+        </Region>
         <AppMainMenu
           onCollabDialogOpen={onCollabDialogOpen}
           isCollaborating={isCollaborating}
           isCollabEnabled={isCollabAvailable}
           theme={appTheme}
           refresh={() => forceRefresh((prev) => !prev)}
+          onOpenNimiDrawings={onOpenNimiDrawings}
+          onOpenNimiAI={onOpenNimiAI}
+          onOpenTextToDiagram={onOpenTextToDiagram}
         />
         <AppWelcomeScreen
           onCollabDialogOpen={onCollabDialogOpen}
           isCollabEnabled={isCollabAvailable}
+          onOpenNimiDrawings={onOpenNimiDrawings}
+          onOpenTextToDiagram={onOpenTextToDiagram}
         />
         <OverwriteConfirmDialog>
           <OverwriteConfirmDialog.Actions.ExportToImage />
           <OverwriteConfirmDialog.Actions.SaveToDisk />
-          {excalidrawAPI && (
-            <OverwriteConfirmDialog.Action
-              title={t("overwriteConfirm.action.excalidrawPlus.title")}
-              actionLabel={t("overwriteConfirm.action.excalidrawPlus.button")}
-              onClick={() => {
-                exportToExcalidrawPlus(
-                  excalidrawAPI.getSceneElements(),
-                  excalidrawAPI.getAppState(),
-                  excalidrawAPI.getFiles(),
-                  excalidrawAPI.getName(),
-                );
-              }}
-            >
-              {t("overwriteConfirm.action.excalidrawPlus.description")}
-            </OverwriteConfirmDialog.Action>
-          )}
         </OverwriteConfirmDialog>
         <AppFooter onChange={() => excalidrawAPI?.refresh()} />
         {excalidrawAPI && <AIComponents excalidrawAPI={excalidrawAPI} />}
@@ -1123,7 +1107,7 @@ const ExcalidrawWrapper = () => {
           }}
         />
 
-        <AppSidebar />
+        <AppSidebar excalidrawAPI={excalidrawAPI} />
 
         {errorMessage && (
           <ErrorDialog onClose={() => setErrorMessage("")}>
@@ -1133,6 +1117,37 @@ const ExcalidrawWrapper = () => {
 
         <CommandPalette
           customCommandPaletteItems={[
+            {
+              label: "Nimi PC Drawings",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: true,
+              icon: save,
+              keywords: ["nimi", "pc", "save", "open", "storage", "drawings"],
+              perform: onOpenNimiDrawings,
+            },
+            {
+              label: "Nimi AI Studio (Explain & Illustrate)",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: true,
+              icon: MagicIcon,
+              keywords: [
+                "nimi",
+                "ai",
+                "explain",
+                "illustration",
+                "image",
+                "generate",
+              ],
+              perform: onOpenNimiAI,
+            },
+            {
+              label: "Text to Diagram (Nimi AI)",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: true,
+              icon: brainIcon,
+              keywords: ["ai", "mermaid", "flowchart", "diagram", "text"],
+              perform: onOpenTextToDiagram,
+            },
             {
               label: t("labels.liveCollaboration"),
               category: DEFAULT_CATEGORIES.app,
@@ -1211,7 +1226,7 @@ const ExcalidrawWrapper = () => {
               ],
               perform: () => {
                 window.open(
-                  "https://github.com/excalidraw/excalidraw",
+                  "https://github.com/nimiplatform/excalidraw",
                   "_blank",
                   "noopener noreferrer",
                 );
@@ -1270,32 +1285,6 @@ const ExcalidrawWrapper = () => {
                 );
               },
             },
-            ...(isExcalidrawPlusSignedUser
-              ? [
-                  {
-                    ...ExcalidrawPlusAppCommand,
-                    label: "Sign in / Go to Excalidraw+",
-                  },
-                ]
-              : [ExcalidrawPlusCommand, ExcalidrawPlusAppCommand]),
-
-            {
-              label: t("overwriteConfirm.action.excalidrawPlus.button"),
-              category: DEFAULT_CATEGORIES.export,
-              icon: exportToPlus,
-              predicate: true,
-              keywords: ["plus", "export", "save", "backup"],
-              perform: () => {
-                if (excalidrawAPI) {
-                  exportToExcalidrawPlus(
-                    excalidrawAPI.getSceneElements(),
-                    excalidrawAPI.getAppState(),
-                    excalidrawAPI.getFiles(),
-                    excalidrawAPI.getName(),
-                  );
-                }
-              },
-            },
             {
               label: t("labels.installPWA"),
               category: DEFAULT_CATEGORIES.app,
@@ -1304,8 +1293,6 @@ const ExcalidrawWrapper = () => {
                 if (pwaEvent) {
                   pwaEvent.prompt();
                   pwaEvent.userChoice.then(() => {
-                    // event cannot be reused, but we'll hopefully
-                    // grab new one as the event should be fired again
                     pwaEvent = null;
                   });
                 }

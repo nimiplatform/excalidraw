@@ -1,5 +1,3 @@
-/// <reference types="vite-plugin-pwa/vanillajs" />
-/// <reference types="vite-plugin-pwa/info" />
 /// <reference types="vite-plugin-svgr/client" />
 interface ImportMetaEnv {
   // The port to run the dev server
@@ -37,6 +35,7 @@ interface ImportMetaEnv {
   VITE_APP_PLUS_APP: string;
 
   VITE_APP_GIT_SHA: string;
+  VITE_NIMI_MODE: string;
 
   MODE: string;
 

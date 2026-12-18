@@ -5,6 +5,9 @@ packages:
 
 overrides:
   strip-ansi: 6.0.1
+  vite: 6.4.6
+  "@nimiplatform/app-shell": "file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz"
+  "@nimiplatform/app-tools": "file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz"
 
 saveExact: true
 
@@ -14,6 +17,7 @@ minimumReleaseAge: 10080
 # our own packages, which we upgrade as soon as we publish them
 minimumReleaseAgeExclude:
   - "@excalidraw/*"
+  - "@nimiplatform/*"
 
 # dependencies allowed to run install scripts (pnpm blocks them by default)
 allowBuilds:

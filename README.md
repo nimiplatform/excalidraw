@@ -32,6 +32,18 @@
 
 An open source virtual whiteboard with a hand-drawn style, collaborative and end-to-end encrypted. Sketch diagrams, wireframes or whatever you like at [excalidraw.com](https://excalidraw.com), or embed the editor in your own app with the [`@excalidraw/excalidraw`](https://www.npmjs.com/package/@excalidraw/excalidraw) React component.
 
+## Nimi App Adaptation (`nimi` branch)
+
+- **Upstream project:** https://github.com/excalidraw/excalidraw (MIT License)
+- **Upstream baseline commit:** `69172518099dde53f96febec45971759576f4c3a`
+- **Nimi App ID / Slug:** `io.github.nimiplatform.excalidraw` / `excalidraw` (`managed-web` + `web`, `access_mode: guest-preview`)
+- **Nimi capabilities wired:**
+  - Mounts `<nimi-shell>` once in `guest-preview` mode (cold open directly into the full Excalidraw whiteboard with zero login wall, preserving `.excalidraw`, PNG, SVG, libraries, and undo/redo).
+  - Wires Excalidraw's built-in **Text to Diagram** (`TTDDialog`), **Wireframe to Code** (`DiagramToCodePlugin` / Magic Frame), and the new **Canvas Explainer** directly to Nimi Runtime (`slotId: "main"`, `text.generate`) via `requireNimiRuntime` and `scope.client.ai.text.streamTurn` (removing dependence on Excalidraw's external AI backend).
+  - Adds optional **Canvas Illustration** (`slotId: "illustration"`, `image.generate`) using `scope.client.ai.scenarioJobs` and `<nimi-model-pill>` to place generated illustrations directly onto the whiteboard.
+  - Adds explicit **Nimi PC Drawings** sidebar storage via `scope.client.storage` (`assets` + JSON index), strictly isolated from guest browser `localStorage`/IndexedDB drafts and purged on `nimi:scope-change`/`nimi:revoked`.
+  - Uses local bundled fonts without Service Worker interference across `desktop-universal` and `web` targets.
+
 ## Features
 
 The Excalidraw editor (npm package) supports:

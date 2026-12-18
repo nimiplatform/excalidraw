@@ -12,7 +12,10 @@
 *.log
 *.tgz
 build
+build-web
 dist
+.nimi/local
+*.nimiapp
 firebase
 logs
 node_modules
@@ -25,3 +28,6 @@ dev-dist
 html
 meta*.json
 .claude
+
+**/.vite/
+

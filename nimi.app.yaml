@@ -1,0 +1,58 @@
+schema_version: 2
+app_id: io.github.nimiplatform.excalidraw
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: Excalidraw
+    summary: Hand-drawn virtual whiteboard for diagrams, wireframes, and illustrations with Nimi Runtime AI and Nimi PC drawing storage.
+  zh:
+    display_name: Excalidraw 手绘白板
+    summary: 面向 Nimi 的手绘风格虚拟白板，支持草图、流程图与线框绘制，并集成 Nimi Runtime AI 生成与 Nimi PC 托管画布存储。
+surface_tone: auto
+access_mode: guest-preview
+public_slug: excalidraw
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: main
+    capability_contract: text.generate
+    label: Diagram & Wireframe AI
+    description: Generates Mermaid diagrams from text, converts drawn wireframes into interactive HTML, and explains the current canvas.
+    required: true
+  - slot_id: illustration
+    capability_contract: image.generate
+    label: Canvas Illustration
+    description: Optional image generation model for placing AI illustrations and sketch assets directly onto the Excalidraw canvas.
+    required: false
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: excalidraw-app/build
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: excalidraw-app/build
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: excalidraw-app/build-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4401
+  web:
+    command: pnpm run dev:web
+    local_port: 4401
+metadata:
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/excalidraw
+  support_url: https://github.com/nimiplatform/excalidraw/issues
