@@ -11,10 +11,7 @@ import {
   saveDrawingToNimiPC,
   type NimiSavedDrawingMeta,
 } from "../nimi/pc-storage";
-import {
-  dismissGuestDraftImportPrompt,
-  nimiSessionAtom,
-} from "../nimi/session-state";
+import { nimiSessionAtom } from "../nimi/session-state";
 
 import "./NimiSidebarPanels.scss";
 
@@ -65,7 +62,8 @@ export const NimiDrawingsPanel = ({
     const files = excalidrawAPI.getFiles();
 
     const result = await saveDrawingToNimiPC({
-      title: session.activeDrawingTitle || appState.name || "Untitled Whiteboard",
+      title:
+        session.activeDrawingTitle || appState.name || "Untitled Whiteboard",
       existingId: asNewCopy ? null : session.activeDrawingId,
       elements,
       appState,
@@ -92,11 +90,8 @@ export const NimiDrawingsPanel = ({
       activeDrawingTitle: result.data.saved.title,
       lastConfirmedSavedAt: result.data.saved.updatedAt,
       hasUnsavedChanges: false,
-      guestDraftImportPromptVisible: false,
     }));
-    setStatusMessage(
-      `Confirmed saved "${result.data.saved.title}" to Nimi PC.`,
-    );
+    setStatusMessage(`Saved "${result.data.saved.title}" to Nimi PC.`);
   };
 
   const handleRefresh = async () => {
@@ -153,7 +148,6 @@ export const NimiDrawingsPanel = ({
       activeDrawingTitle: meta.title,
       lastConfirmedSavedAt: meta.updatedAt,
       hasUnsavedChanges: false,
-      guestDraftImportPromptVisible: false,
     }));
     setStatusMessage(`Opened "${meta.title}" from Nimi PC.`);
   };
@@ -190,56 +184,24 @@ export const NimiDrawingsPanel = ({
     <div className="nimi-panel" data-testid="nimi-drawings-panel">
       <div className="nimi-panel__section">
         <div className="nimi-panel__header">
-          <h3 className="nimi-panel__title">Nimi PC Storage</h3>
+          <h3 className="nimi-panel__title">Nimi PC Drawings</h3>
           <button
             type="button"
             className="nimi-panel__btn nimi-panel__btn--sm"
             onClick={handleRefresh}
             disabled={busyAction !== null}
           >
-            {busyAction === "refresh"
-              ? "Loading..."
-              : session.connected
-                ? "Refresh"
-                : "Connect Nimi PC"}
+            {busyAction === "refresh" ? "Loading..." : "Refresh"}
           </button>
         </div>
 
         <p className="nimi-panel__subtitle">
-          {session.connected
-            ? session.lastConfirmedSavedAt && !session.hasUnsavedChanges
-              ? `Confirmed in Nimi PC (${formatUpdatedAt(session.lastConfirmedSavedAt)})`
-              : session.activeDrawingId
-                ? "Unsaved local edits — click Save to update Nimi PC."
-                : "Local canvas draft — not yet saved to Nimi PC."
-            : "Guest Preview mode: active edits stay local in your browser until you save to Nimi PC."}
+          {session.lastConfirmedSavedAt && !session.hasUnsavedChanges
+            ? `Saved ${formatUpdatedAt(session.lastConfirmedSavedAt)}`
+            : session.activeDrawingId
+            ? "Unsaved edits — click Save to update this drawing."
+            : "Active board stays local in your browser until you save it to Nimi PC."}
         </p>
-
-        {session.guestDraftImportPromptVisible && session.connected && (
-          <div className="nimi-panel__notice">
-            <div>
-              <strong>Local Guest Draft detected.</strong> Your browser draft
-              was kept separate and was not uploaded automatically.
-            </div>
-            <div className="nimi-panel__row">
-              <button
-                type="button"
-                className="nimi-panel__btn nimi-panel__btn--primary nimi-panel__btn--sm"
-                onClick={() => handleSave(true)}
-                disabled={busyAction !== null}
-              >
-                Save Guest Draft to Nimi PC
-              </button>
-              <button
-                type="button"
-                className="nimi-panel__btn nimi-panel__btn--sm"
-                onClick={dismissGuestDraftImportPrompt}
-              >
-                Keep Local Only
-              </button>
-            </div>
-          </div>
-        )}
 
         <div className="nimi-panel__field">
           <label className="nimi-panel__label" htmlFor="nimi-drawing-title">
@@ -270,8 +232,8 @@ export const NimiDrawingsPanel = ({
             {busyAction === "save"
               ? "Saving..."
               : session.activeDrawingId
-                ? "Save to Nimi PC"
-                : "Save New to Nimi PC"}
+              ? "Save to Nimi PC"
+              : "Save New to Nimi PC"}
           </button>
           {session.activeDrawingId && (
             <button
@@ -291,7 +253,10 @@ export const NimiDrawingsPanel = ({
           </div>
         )}
         {(errorMessage || session.drawingsError) && (
-          <div className="nimi-panel__notice nimi-panel__notice--error" role="alert">
+          <div
+            className="nimi-panel__notice nimi-panel__notice--error"
+            role="alert"
+          >
             {errorMessage || session.drawingsError}
           </div>
         )}
@@ -300,25 +265,17 @@ export const NimiDrawingsPanel = ({
       <div className="nimi-panel__section">
         <div className="nimi-panel__header">
           <h3 className="nimi-panel__title">
-            Saved Drawings ({session.drawings.length})
+            Saved Drawings
+            {session.drawings.length > 0 ? ` (${session.drawings.length})` : ""}
           </h3>
         </div>
 
-        {!session.connected ? (
-          <p className="nimi-panel__subtitle">
-            Click <strong>Connect Nimi PC</strong> or{" "}
-            <strong>Save New to Nimi PC</strong> to access drawings saved on
-            your Nimi PC. Local <code>.excalidraw</code>, PNG, and SVG export
-            always work offline.
-          </p>
-        ) : session.drawingsLoading ? (
-          <p className="nimi-panel__subtitle">
-            Loading drawings from Nimi PC...
-          </p>
+        {session.drawingsLoading ? (
+          <p className="nimi-panel__subtitle">Loading drawings...</p>
         ) : session.drawings.length === 0 ? (
           <p className="nimi-panel__subtitle">
-            No drawings saved to Nimi PC yet. Name your board above and click{" "}
-            <strong>Save New to Nimi PC</strong>.
+            No saved drawings loaded yet. Save the current board above or click{" "}
+            <strong>Refresh</strong> to open drawings from Nimi PC.
           </p>
         ) : (
           <div className="nimi-panel__list">

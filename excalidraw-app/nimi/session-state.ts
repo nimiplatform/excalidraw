@@ -1,5 +1,3 @@
-import type { NimiAppScope } from "@nimiplatform/app-shell";
-
 import { appJotaiStore, atom } from "../app-jotai";
 
 import {
@@ -7,6 +5,11 @@ import {
   type NimiSavedDrawingMeta,
 } from "./pc-storage";
 import { nimiActiveTasks } from "./runtime";
+
+import type {
+  NimiAppScope,
+  NimiScopeChangeReason,
+} from "@nimiplatform/app-shell";
 
 export interface NimiSessionState {
   readonly connected: boolean;
@@ -18,12 +21,6 @@ export interface NimiSessionState {
   readonly activeDrawingTitle: string;
   readonly lastConfirmedSavedAt: string | null;
   readonly hasUnsavedChanges: boolean;
-  /**
-   * True when the user already had a non-empty guest canvas draft before
-   * connecting Nimi PC, so the UI prompts once explicitly rather than
-   * silently uploading or overwriting guest work.
-   */
-  readonly guestDraftImportPromptVisible: boolean;
 }
 
 export const INITIAL_NIMI_SESSION_STATE: NimiSessionState = {
@@ -36,7 +33,6 @@ export const INITIAL_NIMI_SESSION_STATE: NimiSessionState = {
   activeDrawingTitle: "Untitled Whiteboard",
   lastConfirmedSavedAt: null,
   hasUnsavedChanges: false,
-  guestDraftImportPromptVisible: false,
 };
 
 export const nimiSessionAtom = atom<NimiSessionState>(
@@ -45,33 +41,78 @@ export const nimiSessionAtom = atom<NimiSessionState>(
 
 let latestScopeEpoch = 0;
 
+export interface NimiScopeChangeInput {
+  readonly scope: NimiAppScope | null;
+  readonly viewKey?: string | null;
+  readonly retained?: boolean;
+  readonly reason?: NimiScopeChangeReason;
+}
+
 /**
- * Purges every authenticated in-memory cache and aborts all active AI calls.
- * Called on `nimi:scope-change` (`scope: null`), `nimi:revoked`, or account change.
+ * Distinguishes transient disconnects (where user state and session context
+ * must be preserved) from explicit sign-out, revocation, or non-retained
+ * disconnect transitions (where private in-memory Nimi PC caches should clear).
+ */
+export function isTransientNimiScopeLoss(detail: {
+  readonly retained?: boolean;
+  readonly reason?: NimiScopeChangeReason;
+}): boolean {
+  if (detail.reason === "signed-out" || detail.reason === "revoked") {
+    return false;
+  }
+  if (detail.retained === true || detail.reason === "transient-disconnect") {
+    return true;
+  }
+  if (detail.retained === false || detail.reason === "manual-disconnect") {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Aborts active AI requests during a transient disconnect while preserving
+ * all active Excalidraw working state, local drafts, and retained session cache.
+ */
+export function abortNimiTasksOnTransientDisconnect(): void {
+  latestScopeEpoch += 1;
+  nimiActiveTasks.abortAll();
+  appJotaiStore.set(nimiSessionAtom, (prev) => ({
+    ...prev,
+    connected: false,
+    drawingsLoading: false,
+  }));
+}
+
+/**
+ * Purges in-memory private Nimi PC drawing list caches and aborts active AI
+ * calls on explicit sign-out, revocation, or non-retained disconnect.
+ * Never clears the active Excalidraw canvas, elements, or browser local storage.
  */
 export function clearNimiSessionOnDisconnect(): void {
   latestScopeEpoch += 1;
   nimiActiveTasks.abortAll();
   appJotaiStore.set(nimiSessionAtom, (prev) => ({
     ...INITIAL_NIMI_SESSION_STATE,
-    // Keep the local title editable in guest mode, but clear all Nimi PC
-    // account-scoped drawing metadata and confirmed save claims.
     activeDrawingTitle: prev.activeDrawingTitle || "Untitled Whiteboard",
-    hasUnsavedChanges: prev.activeDrawingId !== null ? true : prev.hasUnsavedChanges,
+    hasUnsavedChanges:
+      prev.activeDrawingId !== null ? true : prev.hasUnsavedChanges,
   }));
 }
 
 /**
  * Handles `<nimi-shell>` `nimi:scope-change` events passively without ever
- * opening Nimi Center or merging guest drafts silently.
+ * opening Nimi Center, showing guest-draft import modals, or wiping canvas work.
  */
 export async function handleNimiScopeChange(
-  scope: NimiAppScope | null,
-  viewKey: string | null,
-  hasNonEmptyGuestCanvas: () => boolean,
+  input: NimiScopeChangeInput,
 ): Promise<void> {
+  const { scope, viewKey = null, retained, reason } = input;
   if (!scope) {
-    clearNimiSessionOnDisconnect();
+    if (isTransientNimiScopeLoss({ retained, reason })) {
+      abortNimiTasksOnTransientDisconnect();
+    } else {
+      clearNimiSessionOnDisconnect();
+    }
     return;
   }
 
@@ -84,10 +125,6 @@ export async function handleNimiScopeChange(
   }
 
   const epoch = ++latestScopeEpoch;
-  const shouldPromptGuestImport =
-    (!prev.connected || switchedAccount) &&
-    prev.activeDrawingId === null &&
-    hasNonEmptyGuestCanvas();
 
   appJotaiStore.set(nimiSessionAtom, (current) => ({
     ...current,
@@ -98,11 +135,6 @@ export async function handleNimiScopeChange(
     drawingsError: null,
     activeDrawingId: switchedAccount ? null : current.activeDrawingId,
     lastConfirmedSavedAt: switchedAccount ? null : current.lastConfirmedSavedAt,
-    guestDraftImportPromptVisible: shouldPromptGuestImport
-      ? true
-      : switchedAccount
-        ? false
-        : current.guestDraftImportPromptVisible,
   }));
 
   try {
@@ -139,11 +171,4 @@ export function markCanvasEdited(): void {
       hasUnsavedChanges: true,
     });
   }
-}
-
-export function dismissGuestDraftImportPrompt(): void {
-  appJotaiStore.set(nimiSessionAtom, (current) => ({
-    ...current,
-    guestDraftImportPromptVisible: false,
-  }));
 }

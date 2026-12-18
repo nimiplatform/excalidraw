@@ -1,43 +1,39 @@
 import { useEffect, useRef } from "react";
 
-import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import { NIMI_APP_ID } from "../nimi/runtime";
+import {
+  abortNimiTasksOnTransientDisconnect,
+  clearNimiSessionOnDisconnect,
+  handleNimiScopeChange,
+} from "../nimi/session-state";
+
 import type {
   NimiShellElement,
   NimiShellEvents,
   NimiShellSurfaceTone,
 } from "@nimiplatform/app-shell";
 
-import { NIMI_APP_ID } from "../nimi/runtime";
-import {
-  clearNimiSessionOnDisconnect,
-  handleNimiScopeChange,
-} from "../nimi/session-state";
-
 export interface NimiShellHostProps {
   readonly surfaceTone: NimiShellSurfaceTone;
-  readonly excalidrawAPI: ExcalidrawImperativeAPI | null;
 }
 
 /**
- * Mounts `<nimi-shell>` once for the entire Excalidraw application in
- * `guest-preview` mode. Never calls `requireNimiRuntime` on mount — passive
- * observation only — and immediately aborts in-flight AI work and clears
- * private caches on disconnect or revocation.
+ * Observes the document-level `<nimi-shell>` sibling mounted in `index.html`
+ * (or renders an empty fallback `<nimi-shell>` in standalone test harnesses).
+ * Never calls `requireNimiRuntime` on mount — passive observation only — and
+ * preserves active Excalidraw canvas/local working state across transient
+ * disconnects while clearing private Nimi PC drawing list caches only on
+ * explicit sign-out, revocation, or non-retained disconnect.
  */
-export const NimiShellHost = ({
-  surfaceTone,
-  excalidrawAPI,
-}: NimiShellHostProps) => {
+export const NimiShellHost = ({ surfaceTone }: NimiShellHostProps) => {
   const shellRef = useRef<NimiShellElement | null>(null);
-  const apiRef = useRef<ExcalidrawImperativeAPI | null>(excalidrawAPI);
-  apiRef.current = excalidrawAPI;
+  const shouldRenderFallbackShellRef = useRef<boolean | null>(null);
 
-  const hasHostMountedShell =
-    typeof document !== "undefined" &&
-    Boolean(
-      document.querySelector("body > nimi-shell") ||
-        document.querySelector("nimi-shell"),
-    );
+  if (shouldRenderFallbackShellRef.current === null) {
+    shouldRenderFallbackShellRef.current =
+      typeof document === "undefined" ||
+      !document.querySelector("body > nimi-shell, nimi-shell");
+  }
 
   useEffect(() => {
     const shell =
@@ -50,31 +46,29 @@ export const NimiShellHost = ({
     }
     shell.setAttribute("surface-tone", surfaceTone);
 
-    const hasNonEmptyGuestCanvas = () => {
-      const api = apiRef.current;
-      if (!api) {
-        return false;
-      }
-      return api.getSceneElements().some((el) => !el.isDeleted);
-    };
-
     const onScopeChange = (event: Event) => {
       const detail = (event as NimiShellEvents["nimi:scope-change"]).detail;
-      void handleNimiScopeChange(
-        detail?.scope ?? null,
-        detail?.viewKey ?? null,
-        hasNonEmptyGuestCanvas,
-      );
+      void handleNimiScopeChange({
+        scope: detail?.scope ?? null,
+        viewKey: detail?.viewKey ?? null,
+        retained: detail?.retained,
+        reason: detail?.reason,
+      });
     };
 
     const onRevoked = () => {
       clearNimiSessionOnDisconnect();
     };
 
-    const onDisconnected = () => {
-      if (!shell.scope) {
-        clearNimiSessionOnDisconnect();
+    const onDisconnected = (event: Event) => {
+      const detail = (event as NimiShellEvents["nimi:disconnected"]).detail;
+      if (detail?.retained === false) {
+        if (!shell.scope) {
+          clearNimiSessionOnDisconnect();
+        }
+        return;
       }
+      abortNimiTasksOnTransientDisconnect();
     };
 
     shell.addEventListener("nimi:scope-change", onScopeChange);
@@ -84,11 +78,12 @@ export const NimiShellHost = ({
     // Passive initial check if the host already injected a live scope before
     // this effect mounted (never prompts or opens Nimi Center).
     if (shell.scope) {
-      void handleNimiScopeChange(
-        shell.scope,
-        shell.scope.viewKey ?? null,
-        hasNonEmptyGuestCanvas,
-      );
+      void handleNimiScopeChange({
+        scope: shell.scope,
+        viewKey: shell.scope.viewKey ?? null,
+        retained: true,
+        reason: "connected",
+      });
     }
 
     return () => {
@@ -98,7 +93,7 @@ export const NimiShellHost = ({
     };
   }, [surfaceTone]);
 
-  if (hasHostMountedShell) {
+  if (!shouldRenderFallbackShellRef.current) {
     return null;
   }
 

@@ -1,6 +1,7 @@
 import {
   getNimiShell,
   isNimiConnectionRequiredResult,
+  isNimiSlotReady,
   NIMI_CONNECTION_REQUIRED_REASON_CODE,
   requireNimiRuntime,
   waitForNimiShell,
@@ -53,6 +54,10 @@ export function getPassiveNimiScope(): NimiAppScope | null {
   return getActiveNimiShell()?.scope ?? null;
 }
 
+export function isActiveNimiSlotReady(slotId: NimiSlotId): boolean {
+  return isNimiSlotReady(getActiveNimiShell()?.getSlotState(slotId));
+}
+
 export async function waitForActiveNimiShell(
   timeoutMs = 5000,
 ): Promise<NimiShellElement | null> {
@@ -77,7 +82,11 @@ export async function guardNimiRuntime(
   return fn(options);
 }
 
-export { isNimiConnectionRequiredResult, NIMI_CONNECTION_REQUIRED_REASON_CODE };
+export {
+  isNimiConnectionRequiredResult,
+  isNimiSlotReady,
+  NIMI_CONNECTION_REQUIRED_REASON_CODE,
+};
 
 export function formatNimiBlockedReason(
   result: NimiRequireRuntimeBlockedResult,

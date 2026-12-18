@@ -4,26 +4,26 @@ import {
   serializeAsJSON,
 } from "@excalidraw/excalidraw";
 
+import {
+  isNimiStorageNotFoundError,
+  type NimiLocalAppAssetRecord,
+  type NimiLocalAppAssetsClient,
+} from "@nimiplatform/sdk/app";
+
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import type {
   AppState,
   BinaryFiles,
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
+
+import { guardNimiRuntime, isNimiConnectionRequiredResult } from "./runtime";
+
 import type {
   NimiAppScope,
   NimiRequireRuntimeBlockedResult,
 } from "@nimiplatform/app-shell";
-import type {
-  NimiLocalAppAssetRecord,
-  NimiLocalAppAssetsClient,
-} from "@nimiplatform/sdk/app";
 import type { JsonValue } from "@nimiplatform/sdk/types";
-
-import {
-  guardNimiRuntime,
-  isNimiConnectionRequiredResult,
-} from "./runtime";
 
 export const NIMI_DRAWINGS_INDEX_PATH = "excalidraw/v1/drawings-index.json";
 export const NIMI_DRAWINGS_ASSET_PREFIX = "excalidraw/v1/drawings/";
@@ -54,39 +54,19 @@ export type NimiStorageActionResult<T> =
 type RuntimeStorageSurface = {
   readonly readJson: NimiAppScope["client"]["storage"]["readJson"];
   readonly writeJson: NimiAppScope["client"]["storage"]["writeJson"];
-  readonly assets: Pick<
-    NimiLocalAppAssetsClient,
-    "write" | "read" | "remove"
-  >;
+  readonly assets: Pick<NimiLocalAppAssetsClient, "write" | "read" | "remove">;
 };
 
-function isNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== "object") {
-    return false;
-  }
-  const record = error as {
-    code?: unknown;
-    reasonCode?: unknown;
-    status?: unknown;
-    message?: unknown;
-  };
-  const text =
-    `${String(record.code ?? "")} ${String(record.reasonCode ?? "")} ${String(record.message ?? "")}`.toLowerCase();
-  return (
-    record.status === 404 ||
-    text.includes("not-found") ||
-    text.includes("not_found") ||
-    text.includes("not found") ||
-    text.includes("enoent") ||
-    text.includes("missing")
-  );
-}
-
 function createDrawingId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
   }
-  return `drw${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `drw${Date.now().toString(36)}${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
 }
 
 function asChunkedStream(bytes: Uint8Array): AsyncIterable<Uint8Array> {
@@ -179,7 +159,7 @@ async function readIndexFromStorage(
     const doc = await storage.readJson(NIMI_DRAWINGS_INDEX_PATH);
     return parseDrawingsIndex(doc.value);
   } catch (error) {
-    if (isNotFoundError(error)) {
+    if (isNimiStorageNotFoundError(error)) {
       return [];
     }
     throw error;
@@ -445,7 +425,7 @@ export async function deleteDrawingFromNimiPC(
     try {
       await storage.assets.remove(meta.assetPath);
     } catch (error) {
-      if (!isNotFoundError(error)) {
+      if (!isNimiStorageNotFoundError(error)) {
         throw error;
       }
     }

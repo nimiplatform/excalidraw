@@ -957,10 +957,7 @@ const ExcalidrawWrapper = () => {
         "is-collaborating": isCollaborating,
       })}
     >
-      <NimiShellHost
-        surfaceTone={editorTheme}
-        excalidrawAPI={excalidrawAPI}
-      />
+      <NimiShellHost surfaceTone={editorTheme} />
       <Excalidraw
         fontProviders={fontProviders}
         viewportStatusFrame={viewportStatusFrame}

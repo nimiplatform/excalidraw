@@ -142,10 +142,7 @@ export const NimiAIStudioPanel = ({
     const centerX = -appState.scrollX + appState.width / (2 * zoom);
     const centerY = -appState.scrollY + appState.height / (2 * zoom);
 
-    const summaryText = explainOutput
-      .replace(/\*\*/g, "")
-      .trim()
-      .slice(0, 900);
+    const summaryText = explainOutput.replace(/\*\*/g, "").trim().slice(0, 900);
 
     const noteElements = convertToExcalidrawElements([
       {
@@ -237,7 +234,7 @@ export const NimiAIStudioPanel = ({
         </div>
         <p className="nimi-panel__subtitle">
           Generate Mermaid flowcharts or convert drawn Magic Frames into live
-          HTML using your Nimi PC.
+          HTML.
         </p>
         <div className="nimi-panel__row">
           <button
@@ -295,7 +292,10 @@ export const NimiAIStudioPanel = ({
         </div>
 
         {explainError && (
-          <div className="nimi-panel__notice nimi-panel__notice--error" role="alert">
+          <div
+            className="nimi-panel__notice nimi-panel__notice--error"
+            role="alert"
+          >
             {explainError}
           </div>
         )}
@@ -330,8 +330,8 @@ export const NimiAIStudioPanel = ({
           <nimi-model-pill slot-id={NIMI_SLOT_ILLUSTRATION} />
         </div>
         <p className="nimi-panel__subtitle">
-          Optional image generation slot: sketch illustrations or visual icons
-          and drop them directly onto the canvas.
+          Generate sketch illustrations or visual icons and place them directly
+          onto the canvas.
         </p>
 
         <textarea
@@ -441,7 +441,10 @@ export const NimiAIStudioPanel = ({
           </div>
         )}
         {illustrationError && (
-          <div className="nimi-panel__notice nimi-panel__notice--error" role="alert">
+          <div
+            className="nimi-panel__notice nimi-panel__notice--error"
+            role="alert"
+          >
             {illustrationError}
           </div>
         )}
