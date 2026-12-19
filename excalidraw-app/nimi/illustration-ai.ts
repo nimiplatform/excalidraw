@@ -9,6 +9,10 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import type { NimiRequireRuntimeBlockedResult } from "@nimiplatform/app-shell";
 import type {
+  NimiAIConfigSnapshot,
+  NimiImageCapabilityProfile,
+} from "@nimiplatform/sdk/ai";
+import type {
   NimiLocalAppImageGenerateSpec,
   NimiLocalAppScenarioArtifact,
   NimiLocalAppScenarioJob,
@@ -117,10 +121,79 @@ export type CanvasIllustrationResult =
       readonly error: Error;
     };
 
+const PIXEL_SIZE_RE = /^(\d+)x(\d+)$/i;
+
+const DEFAULT_NEGATIVE_PROMPT =
+  "blurry, watermark, signature, low resolution, cluttered text, photo frame";
+
+function readImageCapabilityProfile(
+  snapshot?: NimiAIConfigSnapshot | null,
+): NimiImageCapabilityProfile | null {
+  const selections = snapshot?.effectiveSelections ?? [];
+  const selection =
+    selections.find((item) => item.capabilityContract === "image.generate") ??
+    selections[0];
+  const profile =
+    selection?.capabilityProfile ??
+    (selection?.resource?.oneofKind === "local"
+      ? selection.resource.local.capabilityProfile
+      : selection?.resource?.oneofKind === "cloud"
+      ? selection.resource.cloud.target.capabilityProfile
+      : selection?.resource?.oneofKind === "external"
+      ? selection.resource.external.target.capabilityProfile
+      : undefined);
+  return profile?.detail?.oneofKind === "image" ? profile.detail.image : null;
+}
+
+function pickClosestPixelSize(
+  supportedSizes: readonly string[],
+  targetWidth: number,
+  targetHeight: number,
+): string {
+  const targetRatio = targetWidth / targetHeight;
+  const targetArea = targetWidth * targetHeight;
+  let best = "";
+  let bestRatioDiff = Number.POSITIVE_INFINITY;
+  let bestAreaDiff = Number.POSITIVE_INFINITY;
+
+  for (const entry of supportedSizes) {
+    const trimmed = entry.trim();
+    const match = PIXEL_SIZE_RE.exec(trimmed);
+    if (!match) {
+      continue;
+    }
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width <= 0 ||
+      height <= 0
+    ) {
+      continue;
+    }
+    if (width === targetWidth && height === targetHeight) {
+      return trimmed;
+    }
+    const ratioDiff = Math.abs(Math.log(width / height / targetRatio));
+    const areaDiff = Math.abs(width * height - targetArea);
+    if (
+      ratioDiff < bestRatioDiff - 1e-6 ||
+      (Math.abs(ratioDiff - bestRatioDiff) <= 1e-6 && areaDiff < bestAreaDiff)
+    ) {
+      best = trimmed;
+      bestRatioDiff = ratioDiff;
+      bestAreaDiff = areaDiff;
+    }
+  }
+  return best;
+}
+
 export function buildIllustrationSpec(input: {
   readonly prompt: string;
   readonly styleId: IllustrationStyleId;
   readonly aspectRatio: IllustrationAspectRatio;
+  readonly configSnapshot?: NimiAIConfigSnapshot | null;
 }): NimiLocalAppImageGenerateSpec {
   const preset =
     ILLUSTRATION_STYLE_PRESETS.find((item) => item.id === input.styleId) ??
@@ -130,16 +203,40 @@ export function buildIllustrationSpec(input: {
     ASPECT_RATIO_DIMENSIONS["1:1"];
   const trimmedPrompt = input.prompt.trim();
 
+  const imageCaps = readImageCapabilityProfile(input.configSnapshot);
+  const supportedSizes = imageCaps?.supportedSizes ?? [];
+  const supportedAspectRatios = imageCaps?.supportedAspectRatios ?? [];
+
+  let size = "";
+  let aspectRatio = "";
+
+  if (supportedAspectRatios.includes(input.aspectRatio)) {
+    aspectRatio = input.aspectRatio;
+    size = supportedSizes.includes(dims.size) ? dims.size : "";
+  } else {
+    const closestPixel = pickClosestPixelSize(
+      supportedSizes,
+      dims.width,
+      dims.height,
+    );
+    if (closestPixel) {
+      size = closestPixel;
+    } else if (supportedSizes.length === 0) {
+      size = dims.size;
+    }
+  }
+
   return {
     type: "image-generate",
     prompt: `${trimmedPrompt}, ${preset.promptSuffix}`,
-    negativePrompt:
-      "blurry, watermark, signature, low resolution, cluttered text, photo frame",
+    negativePrompt: imageCaps?.supportsNegativePrompt
+      ? DEFAULT_NEGATIVE_PROMPT
+      : "",
     n: 1,
-    size: dims.size,
-    aspectRatio: input.aspectRatio,
-    quality: "standard",
-    style: preset.styleToken,
+    size,
+    aspectRatio,
+    quality: "",
+    style: "",
   };
 }
 
@@ -216,10 +313,26 @@ export async function runNimiCanvasIllustration(options: {
     return { ok: false, cancelled: true };
   }
 
+  let configSnapshot: NimiAIConfigSnapshot | null = null;
+  if (typeof scope.client?.aiConfig?.get === "function") {
+    try {
+      configSnapshot = await scope.client.aiConfig.get({
+        slotId: NIMI_SLOT_ILLUSTRATION,
+      });
+    } catch {
+      configSnapshot = null;
+    }
+  }
+
+  if (options.signal?.aborted || scope.signal.aborted) {
+    return { ok: false, cancelled: true };
+  }
+
   const spec = buildIllustrationSpec({
     prompt: options.prompt,
     styleId: options.styleId,
     aspectRatio: options.aspectRatio,
+    configSnapshot,
   });
   const fallbackDims =
     ASPECT_RATIO_DIMENSIONS[options.aspectRatio] ??
