@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,13 +10,53 @@ import svgrPlugin from "vite-plugin-svgr";
 const appDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(appDir, "..");
 
+function readRootPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"),
+    ) as { version?: unknown };
+    return typeof pkg.version === "string" && pkg.version.trim()
+      ? pkg.version.trim()
+      : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+
 export default defineConfig(({ command, mode }) => {
   const envVars = loadEnv(mode, repoRoot);
+  const prodViteEnvVars =
+    command === "build" && mode !== "production"
+      ? loadEnv("production", repoRoot, "VITE_")
+      : {};
+  const modeViteEnvVars = loadEnv(mode, repoRoot, "VITE_");
+  const isWebRelease = mode === "web-release";
   const isWebCarrier =
     mode === "web" ||
-    mode === "web-release" ||
+    isWebRelease ||
     process.env.NIMI_APP_CARRIER === "web";
   const outDir = isWebCarrier ? "build-web" : "build";
+  const releaseVersion =
+    process.env.NIMI_WEB_VERSION || readRootPackageVersion();
+  const assetPrefix = isWebRelease
+    ? `_releases/${releaseVersion}/assets`
+    : "assets";
+  const prodFallbackDefines: Record<string, string> = {};
+  for (const [key, value] of Object.entries(prodViteEnvVars)) {
+    if (process.env[key] === undefined && modeViteEnvVars[key] === undefined) {
+      prodFallbackDefines[`import.meta.env.${key}`] = JSON.stringify(value);
+    }
+  }
+  const pluginEnv: Record<string, string> = {};
+  if (isWebCarrier) {
+    pluginEnv.NIMI_APP_CARRIER = "web";
+  }
+  if (process.env.NIMI_WEB_ARCHIVE?.trim()) {
+    pluginEnv.NIMI_WEB_ARCHIVE = path.resolve(
+      repoRoot,
+      process.env.NIMI_WEB_ARCHIVE.trim(),
+    );
+  }
 
   return {
     base: command === "build" ? "./" : "/",
@@ -27,6 +68,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     define: {
+      ...prodFallbackDefines,
       "import.meta.env.VITE_NIMI_MODE": JSON.stringify("1"),
     },
     server: {
@@ -49,7 +91,7 @@ export default defineConfig(({ command, mode }) => {
               return `fonts/${family}/[name][extname]`;
             }
 
-            return "assets/[name]-[hash][extname]";
+            return `${assetPrefix}/[name]-[hash][extname]`;
           },
           manualChunks(id) {
             if (
@@ -79,7 +121,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       nimiAppVitePlugin({
         root: repoRoot,
-        ...(isWebCarrier ? { env: { NIMI_APP_CARRIER: "web" } } : {}),
+        ...(Object.keys(pluginEnv).length > 0 ? { env: pluginEnv } : {}),
       }),
       react(),
       svgrPlugin(),

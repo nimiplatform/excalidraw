@@ -37,9 +37,11 @@ const getFullVersion = () => {
   return `${commitDate(hash)}-${hash}`;
 };
 
+const fullVersion = getFullVersion();
+
 const data = JSON.stringify(
   {
-    version: getFullVersion(),
+    version: fullVersion,
   },
   undefined,
   2,
@@ -47,16 +49,8 @@ const data = JSON.stringify(
 
 fs.writeFileSync(versionFile, data);
 
-// https://stackoverflow.com/a/14181136/8418
-fs.readFile(indexFile, "utf8", (error, data) => {
-  if (error) {
-    return console.error(error);
-  }
-  const result = data.replace(/{version}/g, getFullVersion());
-
-  fs.writeFile(indexFile, result, "utf8", (error) => {
-    if (error) {
-      return console.error(error);
-    }
-  });
-});
+if (fs.existsSync(indexFile)) {
+  const html = fs.readFileSync(indexFile, "utf8");
+  const result = html.replace(/{version}/g, fullVersion);
+  fs.writeFileSync(indexFile, result, "utf8");
+}

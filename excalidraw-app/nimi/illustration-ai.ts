@@ -7,6 +7,14 @@ import type {
   DataURL,
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
+
+import {
+  guardNimiRuntime,
+  isNimiConnectionRequiredResult,
+  nimiActiveTasks,
+  NIMI_SLOT_ILLUSTRATION,
+} from "./runtime";
+
 import type { NimiRequireRuntimeBlockedResult } from "@nimiplatform/app-shell";
 import type {
   NimiAIConfigSnapshot,
@@ -17,13 +25,6 @@ import type {
   NimiLocalAppScenarioArtifact,
   NimiLocalAppScenarioJob,
 } from "@nimiplatform/sdk/app";
-
-import {
-  guardNimiRuntime,
-  isNimiConnectionRequiredResult,
-  nimiActiveTasks,
-  NIMI_SLOT_ILLUSTRATION,
-} from "./runtime";
 
 export type IllustrationStyleId =
   | "hand-drawn"
@@ -79,15 +80,56 @@ export const ILLUSTRATION_STYLE_PRESETS: readonly IllustrationStylePreset[] = [
   },
 ];
 
+type AspectOrientation = "square" | "landscape" | "portrait";
+
 const ASPECT_RATIO_DIMENSIONS: Record<
   IllustrationAspectRatio,
-  { size: string; width: number; height: number }
+  {
+    size: string;
+    width: number;
+    height: number;
+    ratio: number;
+    orientation: AspectOrientation;
+  }
 > = {
-  "1:1": { size: "1024x1024", width: 1024, height: 1024 },
-  "16:9": { size: "1344x768", width: 1344, height: 768 },
-  "4:3": { size: "1152x896", width: 1152, height: 896 },
-  "3:4": { size: "896x1152", width: 896, height: 1152 },
+  "1:1": {
+    size: "1024x1024",
+    width: 1024,
+    height: 1024,
+    ratio: 1,
+    orientation: "square",
+  },
+  "16:9": {
+    size: "1344x768",
+    width: 1344,
+    height: 768,
+    ratio: 16 / 9,
+    orientation: "landscape",
+  },
+  "4:3": {
+    size: "1152x896",
+    width: 1152,
+    height: 896,
+    ratio: 4 / 3,
+    orientation: "landscape",
+  },
+  "3:4": {
+    size: "896x1152",
+    width: 896,
+    height: 1152,
+    ratio: 3 / 4,
+    orientation: "portrait",
+  },
 };
+
+const MAX_PIXEL_RATIO_LOG_DIFF = 0.25;
+
+export class UnsupportedIllustrationConstraintError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedIllustrationConstraintError";
+  }
+}
 
 export interface IllustrationProgress {
   readonly status: NimiLocalAppScenarioJob["status"];
@@ -145,17 +187,24 @@ function readImageCapabilityProfile(
   return profile?.detail?.oneofKind === "image" ? profile.detail.image : null;
 }
 
-function pickClosestPixelSize(
-  supportedSizes: readonly string[],
-  targetWidth: number,
-  targetHeight: number,
-): string {
-  const targetRatio = targetWidth / targetHeight;
-  const targetArea = targetWidth * targetHeight;
-  let best = "";
-  let bestRatioDiff = Number.POSITIVE_INFINITY;
-  let bestAreaDiff = Number.POSITIVE_INFINITY;
+function getOrientation(width: number, height: number): AspectOrientation {
+  if (width === height) {
+    return "square";
+  }
+  return width > height ? "landscape" : "portrait";
+}
 
+interface ParsedPixelSize {
+  readonly raw: string;
+  readonly width: number;
+  readonly height: number;
+  readonly orientation: AspectOrientation;
+}
+
+function parsePixelSizes(
+  supportedSizes: readonly string[],
+): readonly ParsedPixelSize[] {
+  const parsed: ParsedPixelSize[] = [];
   for (const entry of supportedSizes) {
     const trimmed = entry.trim();
     const match = PIXEL_SIZE_RE.exec(trimmed);
@@ -172,16 +221,44 @@ function pickClosestPixelSize(
     ) {
       continue;
     }
-    if (width === targetWidth && height === targetHeight) {
-      return trimmed;
+    parsed.push({
+      raw: trimmed,
+      width,
+      height,
+      orientation: getOrientation(width, height),
+    });
+  }
+  return parsed;
+}
+
+function pickCompatiblePixelSize(
+  pixelSizes: readonly ParsedPixelSize[],
+  dims: typeof ASPECT_RATIO_DIMENSIONS[IllustrationAspectRatio],
+): string {
+  const targetArea = dims.width * dims.height;
+  let best = "";
+  let bestRatioDiff = Number.POSITIVE_INFINITY;
+  let bestAreaDiff = Number.POSITIVE_INFINITY;
+
+  for (const candidate of pixelSizes) {
+    if (candidate.orientation !== dims.orientation) {
+      continue;
     }
-    const ratioDiff = Math.abs(Math.log(width / height / targetRatio));
-    const areaDiff = Math.abs(width * height - targetArea);
+    if (candidate.width === dims.width && candidate.height === dims.height) {
+      return candidate.raw;
+    }
+    const ratioDiff = Math.abs(
+      Math.log(candidate.width / candidate.height / dims.ratio),
+    );
+    if (ratioDiff > MAX_PIXEL_RATIO_LOG_DIFF) {
+      continue;
+    }
+    const areaDiff = Math.abs(candidate.width * candidate.height - targetArea);
     if (
       ratioDiff < bestRatioDiff - 1e-6 ||
       (Math.abs(ratioDiff - bestRatioDiff) <= 1e-6 && areaDiff < bestAreaDiff)
     ) {
-      best = trimmed;
+      best = candidate.raw;
       bestRatioDiff = ratioDiff;
       bestAreaDiff = areaDiff;
     }
@@ -189,12 +266,19 @@ function pickClosestPixelSize(
   return best;
 }
 
-export function buildIllustrationSpec(input: {
+export type ResolvedIllustrationSpecResult =
+  | { readonly ok: true; readonly spec: NimiLocalAppImageGenerateSpec }
+  | {
+      readonly ok: false;
+      readonly error: UnsupportedIllustrationConstraintError;
+    };
+
+export function resolveIllustrationSpec(input: {
   readonly prompt: string;
   readonly styleId: IllustrationStyleId;
   readonly aspectRatio: IllustrationAspectRatio;
   readonly configSnapshot?: NimiAIConfigSnapshot | null;
-}): NimiLocalAppImageGenerateSpec {
+}): ResolvedIllustrationSpecResult {
   const preset =
     ILLUSTRATION_STYLE_PRESETS.find((item) => item.id === input.styleId) ??
     ILLUSTRATION_STYLE_PRESETS[0];
@@ -204,40 +288,95 @@ export function buildIllustrationSpec(input: {
   const trimmedPrompt = input.prompt.trim();
 
   const imageCaps = readImageCapabilityProfile(input.configSnapshot);
-  const supportedSizes = imageCaps?.supportedSizes ?? [];
-  const supportedAspectRatios = imageCaps?.supportedAspectRatios ?? [];
+  const supportedSizes = (imageCaps?.supportedSizes ?? [])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const supportedAspectRatios = (imageCaps?.supportedAspectRatios ?? [])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 
   let size = "";
   let aspectRatio = "";
 
-  if (supportedAspectRatios.includes(input.aspectRatio)) {
+  if (
+    !imageCaps ||
+    (supportedSizes.length === 0 && supportedAspectRatios.length === 0)
+  ) {
+    size = dims.size;
+  } else if (supportedAspectRatios.length > 0) {
+    if (!supportedAspectRatios.includes(input.aspectRatio)) {
+      return {
+        ok: false,
+        error: new UnsupportedIllustrationConstraintError(
+          `The selected illustration model does not support aspect ratio ${
+            input.aspectRatio
+          }. Supported aspect ratios: ${supportedAspectRatios.join(
+            ", ",
+          )}. Choose a supported aspect ratio or select another Canvas Illustration model in Nimi Center.`,
+        ),
+      };
+    }
     aspectRatio = input.aspectRatio;
     size = supportedSizes.includes(dims.size) ? dims.size : "";
   } else {
-    const closestPixel = pickClosestPixelSize(
-      supportedSizes,
-      dims.width,
-      dims.height,
-    );
-    if (closestPixel) {
-      size = closestPixel;
-    } else if (supportedSizes.length === 0) {
-      size = dims.size;
+    const pixelSizes = parsePixelSizes(supportedSizes);
+    if (pixelSizes.length > 0) {
+      const compatiblePixel = pickCompatiblePixelSize(pixelSizes, dims);
+      if (!compatiblePixel) {
+        return {
+          ok: false,
+          error: new UnsupportedIllustrationConstraintError(
+            `The selected illustration model does not support aspect ratio ${
+              input.aspectRatio
+            }. Supported sizes: ${supportedSizes.join(
+              ", ",
+            )}. Choose a compatible aspect ratio or select another Canvas Illustration model in Nimi Center.`,
+          ),
+        };
+      }
+      size = compatiblePixel;
+    } else if (input.aspectRatio !== "1:1") {
+      return {
+        ok: false,
+        error: new UnsupportedIllustrationConstraintError(
+          `The selected illustration model does not declare support for aspect ratio ${
+            input.aspectRatio
+          } (supported sizes: ${supportedSizes.join(
+            ", ",
+          )}). Choose 1:1 or select another Canvas Illustration model in Nimi Center.`,
+        ),
+      };
     }
   }
 
   return {
-    type: "image-generate",
-    prompt: `${trimmedPrompt}, ${preset.promptSuffix}`,
-    negativePrompt: imageCaps?.supportsNegativePrompt
-      ? DEFAULT_NEGATIVE_PROMPT
-      : "",
-    n: 1,
-    size,
-    aspectRatio,
-    quality: "",
-    style: "",
+    ok: true,
+    spec: {
+      type: "image-generate",
+      prompt: `${trimmedPrompt}, ${preset.promptSuffix}`,
+      negativePrompt: imageCaps?.supportsNegativePrompt
+        ? DEFAULT_NEGATIVE_PROMPT
+        : "",
+      n: 1,
+      size,
+      aspectRatio,
+      quality: "",
+      style: "",
+    },
   };
+}
+
+export function buildIllustrationSpec(input: {
+  readonly prompt: string;
+  readonly styleId: IllustrationStyleId;
+  readonly aspectRatio: IllustrationAspectRatio;
+  readonly configSnapshot?: NimiAIConfigSnapshot | null;
+}): NimiLocalAppImageGenerateSpec {
+  const resolved = resolveIllustrationSpec(input);
+  if (!resolved.ok) {
+    throw resolved.error;
+  }
+  return resolved.spec;
 }
 
 export function bytesToDataURL(bytes: Uint8Array, mimeType: string): DataURL {
@@ -268,10 +407,15 @@ function pickPrimaryImageArtifact(
 }
 
 function createClientSubmissionId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return `excalidraw-img-${crypto.randomUUID()}`;
   }
-  return `excalidraw-img-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `excalidraw-img-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 10)}`;
 }
 
 /**
@@ -288,7 +432,9 @@ export async function runNimiCanvasIllustration(options: {
   if (!options.prompt.trim()) {
     return {
       ok: false,
-      error: new Error("Enter a short description of the illustration to generate."),
+      error: new Error(
+        "Enter a short description of the illustration to generate.",
+      ),
     };
   }
 
@@ -328,12 +474,19 @@ export async function runNimiCanvasIllustration(options: {
     return { ok: false, cancelled: true };
   }
 
-  const spec = buildIllustrationSpec({
+  const resolvedSpec = resolveIllustrationSpec({
     prompt: options.prompt,
     styleId: options.styleId,
     aspectRatio: options.aspectRatio,
     configSnapshot,
   });
+  if (!resolvedSpec.ok) {
+    return {
+      ok: false,
+      error: resolvedSpec.error,
+    };
+  }
+  const spec = resolvedSpec.spec;
   const fallbackDims =
     ASPECT_RATIO_DIMENSIONS[options.aspectRatio] ??
     ASPECT_RATIO_DIMENSIONS["1:1"];
@@ -432,7 +585,9 @@ export async function runNimiCanvasIllustration(options: {
     if (!primaryArtifact) {
       return {
         ok: false,
-        error: new Error("Image generation completed without an image artifact."),
+        error: new Error(
+          "Image generation completed without an image artifact.",
+        ),
       };
     }
 

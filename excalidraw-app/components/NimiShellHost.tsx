@@ -45,6 +45,17 @@ export const NimiShellHost = ({ surfaceTone }: NimiShellHostProps) => {
       return;
     }
     shell.setAttribute("surface-tone", surfaceTone);
+  }, [surfaceTone]);
+
+  useEffect(() => {
+    const shell =
+      shellRef.current ??
+      (typeof document !== "undefined"
+        ? (document.querySelector("nimi-shell") as NimiShellElement | null)
+        : null);
+    if (!shell) {
+      return;
+    }
 
     const onScopeChange = (event: Event) => {
       const detail = (event as NimiShellEvents["nimi:scope-change"]).detail;
@@ -91,7 +102,7 @@ export const NimiShellHost = ({ surfaceTone }: NimiShellHostProps) => {
       shell.removeEventListener("nimi:revoked", onRevoked);
       shell.removeEventListener("nimi:disconnected", onDisconnected);
     };
-  }, [surfaceTone]);
+  }, []);
 
   if (!shouldRenderFallbackShellRef.current) {
     return null;

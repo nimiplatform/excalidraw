@@ -12,7 +12,7 @@ import type {
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
 
-import { appJotaiStore } from "../../app-jotai";
+import { appJotaiStore, Provider } from "../../app-jotai";
 import { NimiDrawingsPanel } from "../../components/NimiDrawingsPanel";
 import { NimiShellHost } from "../../components/NimiShellHost";
 import {
@@ -452,15 +452,26 @@ describe("Nimi Non-Intrusive Lifecycle, PC Storage & v2 Contracts", () => {
       getFiles: () => ({}),
     } as unknown as ExcalidrawImperativeAPI;
 
-    render(<NimiDrawingsPanel excalidrawAPI={fakeApi} />);
+    render(
+      <Provider store={appJotaiStore}>
+        <NimiDrawingsPanel excalidrawAPI={fakeApi} />
+      </Provider>,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Save New to Nimi PC" }),
     );
 
     await waitFor(() => {
-      expect(screen.queryByRole("alert")).toBeNull();
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save New to Nimi PC",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
     });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("checks slot readiness through official isNimiSlotReady helper", () => {
@@ -584,5 +595,118 @@ describe("Nimi Non-Intrusive Lifecycle, PC Storage & v2 Contracts", () => {
     }
     expect(delRes.data).toHaveLength(0);
     expect(assetStore.has(saveRes.data.saved.assetPath)).toBe(false);
+  });
+
+  it("preserves unsaved canvas edits and chosen drawing name when PC save login is cancelled, then saves cleanly once connected", async () => {
+    window.localStorage.setItem(
+      "excalidraw",
+      JSON.stringify([{ id: "guest-shape-1" }]),
+    );
+    appJotaiStore.set(nimiSessionAtom, {
+      ...INITIAL_NIMI_SESSION_STATE,
+      hasUnsavedChanges: true,
+    });
+
+    const rect = {
+      id: "guest-shape-1",
+      type: "rectangle",
+      x: 40,
+      y: 60,
+      width: 160,
+      height: 90,
+      angle: 0,
+      strokeColor: "#1e1e1e",
+      backgroundColor: "transparent",
+      fillStyle: "solid",
+      strokeWidth: 2,
+      strokeStyle: "solid",
+      roughness: 1,
+      opacity: 100,
+      groupIds: [],
+      frameId: null,
+      index: "a0",
+      roundness: null,
+      seed: 1,
+      version: 1,
+      versionNonce: 2,
+      isDeleted: false,
+      boundElements: null,
+      updated: 1,
+      link: null,
+      locked: false,
+    } as unknown as ExcalidrawElement;
+
+    const updateScene = vi.fn();
+    const fakeApi = {
+      getSceneElements: () => [rect],
+      getAppState: () => ({ name: "Draft", viewBackgroundColor: "#ffffff" }),
+      getFiles: () => ({}),
+      addFiles: vi.fn(),
+      updateScene,
+      setViewport: vi.fn(),
+    } as unknown as ExcalidrawImperativeAPI;
+
+    setNimiRuntimeOverride(async () => ({
+      ok: false,
+      reason: "signed-out",
+      reasonCode: NIMI_CONNECTION_REQUIRED_REASON_CODE,
+      prompted: true,
+    }));
+
+    render(
+      <Provider store={appJotaiStore}>
+        <NimiDrawingsPanel excalidrawAPI={fakeApi} />
+      </Provider>,
+    );
+
+    const titleInput = screen.getByLabelText(
+      "Drawing Name",
+    ) as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: "Roadmap Sketch" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save New to Nimi PC" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save New to Nimi PC",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Cancelling login must preserve canvas, localStorage draft, chosen title, and unsaved state
+    expect(updateScene).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("excalidraw")).toBe(
+      JSON.stringify([{ id: "guest-shape-1" }]),
+    );
+    expect(titleInput.value).toBe("Roadmap Sketch");
+    expect(appJotaiStore.get(nimiSessionAtom).hasUnsavedChanges).toBe(true);
+    expect(appJotaiStore.get(nimiSessionAtom).activeDrawingId).toBeNull();
+
+    // Now connect Nimi PC and save to the user-chosen destination
+    const { scope, assetStore } =
+      createInMemoryNimiStorageScope("acct-after-cancel");
+    setNimiRuntimeOverride(async () => ({ ok: true, scope }));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save New to Nimi PC" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Saved "Roadmap Sketch" to Nimi PC.'),
+      ).toBeDefined();
+    });
+
+    const savedState = appJotaiStore.get(nimiSessionAtom);
+    expect(savedState.activeDrawingTitle).toBe("Roadmap Sketch");
+    expect(savedState.activeDrawingId).not.toBeNull();
+    expect(savedState.hasUnsavedChanges).toBe(false);
+    expect(assetStore.size).toBe(1);
+    expect(screen.getByRole("button", { name: "Save Copy" })).toBeDefined();
   });
 });

@@ -5,8 +5,8 @@
   "license": "MIT",
   "packageManager": "pnpm@10.34.9",
   "dependencies": {
-    "@nimiplatform/sdk": "^0.26.0",
-    "@nimiplatform/app-shell": "^0.26.0"
+    "@nimiplatform/sdk": "^0.27.0",
+    "@nimiplatform/app-shell": "^0.27.0"
   },
   "devDependencies": {
     "@babel/preset-env": "7.26.9",
@@ -58,7 +58,7 @@
     "vitest-canvas-mock": "0.3.3",
     "wawoff2": "2.0.1",
     "which": "4.0.0",
-    "@nimiplatform/app-tools": "^0.17.0",
+    "@nimiplatform/app-tools": "^0.18.0",
     "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "engines": {
@@ -85,6 +85,7 @@
     "stats:compare": "node ./scripts/stats/perf.mjs --compare",
     "build": "pnpm --dir excalidraw-app build",
     "build:web": "pnpm --dir excalidraw-app build:web",
+    "build:web:release": "node scripts/build-web-release.mjs",
     "build:preview": "pnpm --dir excalidraw-app build:preview",
     "check": "nimi-app check",
     "dev:web": "vite excalidraw-app --host 127.0.0.1 --port 4401 --strictPort",

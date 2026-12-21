@@ -1,24 +1,27 @@
+import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NIMI_CONNECTION_REQUIRED_REASON_CODE } from "@nimiplatform/app-shell";
 
+import type { ExcalidrawElement } from "@excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+
+import {
+  buildIllustrationSpec,
+  insertIllustrationOnCanvas,
+  resolveIllustrationSpec,
+  runNimiCanvasIllustration,
+  UnsupportedIllustrationConstraintError,
+} from "../../nimi/illustration-ai";
+
+import { nimiActiveTasks, setNimiRuntimeOverride } from "../../nimi/runtime";
+
 import type { NimiAppScope } from "@nimiplatform/app-shell";
 import type { NimiAIConfigSnapshot } from "@nimiplatform/sdk/ai";
 import type {
   NimiLocalAppScenarioJob,
   NimiLocalAppScenarioJobEvent,
 } from "@nimiplatform/sdk/app";
-
-import {
-  buildIllustrationSpec,
-  insertIllustrationOnCanvas,
-  runNimiCanvasIllustration,
-} from "../../nimi/illustration-ai";
-import {
-  nimiActiveTasks,
-  setNimiRuntimeOverride,
-} from "../../nimi/runtime";
 
 function createJob(
   overrides: Partial<NimiLocalAppScenarioJob> = {},
@@ -400,7 +403,11 @@ describe("Nimi Canvas Illustration (image.generate)", () => {
     const scope = {
       viewKey: "acct-img",
       signal: new AbortController().signal,
-      features: { modelSettings: true, localAgents: false, agentManagement: false },
+      features: {
+        modelSettings: true,
+        localAgents: false,
+        agentManagement: false,
+      },
       client: {
         ai: {
           scenarioJobs: {
@@ -436,7 +443,9 @@ describe("Nimi Canvas Illustration (image.generate)", () => {
     if (!result.ok) {
       throw new Error("Expected illustration success");
     }
-    expect(result.image.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+    expect(result.image.dataUrl.startsWith("data:image/png;base64,")).toBe(
+      true,
+    );
 
     // Verify placing onto Excalidraw canvas
     const addFiles = vi.fn();
@@ -472,13 +481,19 @@ describe("Nimi Canvas Illustration (image.generate)", () => {
 
   it("cancels an in-flight image-generate scenario job on AbortSignal", async () => {
     const controller = new AbortController();
-    const cancelJobSpy = vi.fn(async () => ({ job: createJob({ status: "canceled" }) }));
+    const cancelJobSpy = vi.fn(async () => ({
+      job: createJob({ status: "canceled" }),
+    }));
     const cancelSubSpy = vi.fn(async () => undefined);
 
     const scope = {
       viewKey: "acct-cancel",
       signal: new AbortController().signal,
-      features: { modelSettings: true, localAgents: false, agentManagement: false },
+      features: {
+        modelSettings: true,
+        localAgents: false,
+        agentManagement: false,
+      },
       client: {
         ai: {
           scenarioJobs: {
@@ -526,5 +541,217 @@ describe("Nimi Canvas Illustration (image.generate)", () => {
     expect(cancelJobSpy).toHaveBeenCalledWith("job-img-1", "cancelled_by_user");
     expect(cancelSubSpy).toHaveBeenCalled();
     expect(nimiActiveTasks.size).toBe(0);
+  });
+
+  it("rejects unsupported aspect ratios and sizes clearly without silently dropping parameters or switching models", async () => {
+    const restrictedRatioSnapshot = {
+      revision: "ratio-restricted-1",
+      effectiveSelections: [
+        {
+          capabilityContract: "image.generate",
+          resource: {
+            oneofKind: "cloud",
+            cloud: {
+              target: {
+                capabilityProfile: {
+                  detail: {
+                    oneofKind: "image",
+                    image: {
+                      supportedSizes: ["1K", "2K"],
+                      supportedAspectRatios: ["1:1", "4:3"],
+                      supportsNegativePrompt: false,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as NimiAIConfigSnapshot;
+
+    const ratioResolved = resolveIllustrationSpec({
+      prompt: "Wide architecture diagram",
+      styleId: "hand-drawn",
+      aspectRatio: "16:9",
+      configSnapshot: restrictedRatioSnapshot,
+    });
+    expect(ratioResolved.ok).toBe(false);
+    if (!ratioResolved.ok) {
+      expect(ratioResolved.error).toBeInstanceOf(
+        UnsupportedIllustrationConstraintError,
+      );
+      expect(ratioResolved.error.message).toContain("16:9");
+      expect(ratioResolved.error.message).toContain("1:1, 4:3");
+    }
+    expect(() =>
+      buildIllustrationSpec({
+        prompt: "Wide architecture diagram",
+        styleId: "hand-drawn",
+        aspectRatio: "16:9",
+        configSnapshot: restrictedRatioSnapshot,
+      }),
+    ).toThrow(UnsupportedIllustrationConstraintError);
+
+    const squareOnlySnapshot = {
+      revision: "square-only-1",
+      effectiveSelections: [
+        {
+          capabilityContract: "image.generate",
+          capabilityProfile: {
+            detail: {
+              oneofKind: "image",
+              image: {
+                supportedSizes: ["1024x1024"],
+                supportedAspectRatios: [],
+                supportsNegativePrompt: false,
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as NimiAIConfigSnapshot;
+
+    const squareWide = resolveIllustrationSpec({
+      prompt: "Panoramic landscape",
+      styleId: "watercolor",
+      aspectRatio: "16:9",
+      configSnapshot: squareOnlySnapshot,
+    });
+    expect(squareWide.ok).toBe(false);
+    if (!squareWide.ok) {
+      expect(squareWide.error.message).toContain("16:9");
+      expect(squareWide.error.message).toContain("1024x1024");
+    }
+
+    const squarePortrait = resolveIllustrationSpec({
+      prompt: "Tall diagram",
+      styleId: "isometric",
+      aspectRatio: "3:4",
+      configSnapshot: squareOnlySnapshot,
+    });
+    expect(squarePortrait.ok).toBe(false);
+
+    const nonPixelOnlySnapshot = {
+      revision: "tier-only-1",
+      effectiveSelections: [
+        {
+          capabilityContract: "image.generate",
+          capabilityProfile: {
+            detail: {
+              oneofKind: "image",
+              image: {
+                supportedSizes: ["1K", "2K"],
+                supportedAspectRatios: [],
+                supportsNegativePrompt: false,
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as NimiAIConfigSnapshot;
+
+    const nonPixelWide = resolveIllustrationSpec({
+      prompt: "Banner illustration",
+      styleId: "flat-vector",
+      aspectRatio: "16:9",
+      configSnapshot: nonPixelOnlySnapshot,
+    });
+    expect(nonPixelWide.ok).toBe(false);
+    if (!nonPixelWide.ok) {
+      expect(nonPixelWide.error.message).toContain("16:9");
+      expect(nonPixelWide.error.message).toContain("1K, 2K");
+    }
+
+    // Verify runNimiCanvasIllustration fails before calling scenarioJobs.submit
+    const submitSpy = vi.fn();
+    const scope = {
+      viewKey: "acct-unsupported",
+      signal: new AbortController().signal,
+      features: {
+        modelSettings: true,
+        localAgents: false,
+        agentManagement: false,
+      },
+      client: {
+        aiConfig: { get: vi.fn(async () => squareOnlySnapshot) },
+        ai: {
+          scenarioJobs: {
+            submit: submitSpy,
+            subscribe: vi.fn(),
+            get: vi.fn(),
+            cancel: vi.fn(),
+          },
+          artifacts: { read: vi.fn() },
+        },
+      },
+    } as unknown as NimiAppScope;
+
+    setNimiRuntimeOverride(async () => ({ ok: true, scope }));
+
+    const runResult = await runNimiCanvasIllustration({
+      prompt: "Widescreen architecture sketch",
+      styleId: "hand-drawn",
+      aspectRatio: "16:9",
+    });
+
+    expect(submitSpy).not.toHaveBeenCalled();
+    expect(runResult.ok).toBe(false);
+    if (!runResult.ok && "error" in runResult) {
+      expect(runResult.error.message).toContain("16:9");
+      expect(runResult.error.message).toContain("1024x1024");
+    } else {
+      throw new Error("Expected unsupported aspect ratio error");
+    }
+  });
+
+  it("inserts generated illustrations undoably without wiping existing canvas elements", () => {
+    const existingRect = {
+      id: "existing-rect-1",
+      type: "rectangle",
+      isDeleted: false,
+    } as unknown as ExcalidrawElement;
+
+    const addFiles = vi.fn();
+    const updateScene = vi.fn();
+    const fakeApi = {
+      addFiles,
+      updateScene,
+      getAppState: () => ({
+        zoom: { value: 1 },
+        scrollX: 0,
+        scrollY: 0,
+        width: 1000,
+        height: 800,
+      }),
+      getSceneElementsIncludingDeleted: () => [existingRect],
+    } as unknown as ExcalidrawImperativeAPI;
+
+    const insertedId = insertIllustrationOnCanvas(fakeApi, {
+      bytes: new Uint8Array([137, 80, 78, 71]),
+      mimeType: "image/png",
+      dataUrl: "data:image/png;base64,iVBORw==" as any,
+      width: 1024,
+      height: 1024,
+      artifactId: "art-keep-existing",
+    });
+
+    expect(addFiles).toHaveBeenCalledTimes(1);
+    expect(updateScene).toHaveBeenCalledWith(
+      expect.objectContaining({
+        elements: [
+          existingRect,
+          expect.objectContaining({
+            id: insertedId,
+            type: "image",
+            status: "saved",
+          }),
+        ],
+        appState: {
+          selectedElementIds: { [insertedId]: true },
+        },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      }),
+    );
   });
 });
