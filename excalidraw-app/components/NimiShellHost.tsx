@@ -57,14 +57,39 @@ export const NimiShellHost = ({ surfaceTone }: NimiShellHostProps) => {
       return;
     }
 
+    const applySnapshot = () => {
+      const snapshot = shell.snapshot;
+      if (!snapshot) {
+        return;
+      }
+      if (snapshot.revoked || snapshot.identity.status === "signed-out") {
+        clearNimiSessionOnDisconnect();
+        return;
+      }
+      const view = snapshot.view;
+      if (view?.scope && !view.scope.signal.aborted) {
+        void handleNimiScopeChange({
+          scope: view.scope,
+          viewKey: view.viewKey,
+          reason: "connected",
+        });
+      }
+    };
+
     const onScopeChange = (event: Event) => {
       const detail = (event as NimiShellEvents["nimi:scope-change"]).detail;
-      void handleNimiScopeChange({
-        scope: detail?.scope ?? null,
-        viewKey: detail?.viewKey ?? null,
-        retained: detail?.retained,
-        reason: detail?.reason,
-      });
+      if (detail.scope) {
+        const view = shell.snapshot?.view;
+        if (
+          view?.scope !== detail.scope ||
+          (detail.viewKey && detail.viewKey !== view.viewKey)
+        ) {
+          return;
+        }
+        applySnapshot();
+        return;
+      }
+      void handleNimiScopeChange(detail);
     };
 
     const onRevoked = () => {
@@ -82,22 +107,15 @@ export const NimiShellHost = ({ surfaceTone }: NimiShellHostProps) => {
       abortNimiTasksOnTransientDisconnect();
     };
 
+    shell.addEventListener("nimi:ready", applySnapshot);
     shell.addEventListener("nimi:scope-change", onScopeChange);
     shell.addEventListener("nimi:revoked", onRevoked);
     shell.addEventListener("nimi:disconnected", onDisconnected);
 
-    // Passive initial check if the host already injected a live scope before
-    // this effect mounted (never prompts or opens Nimi Center).
-    if (shell.scope) {
-      void handleNimiScopeChange({
-        scope: shell.scope,
-        viewKey: shell.scope.viewKey ?? null,
-        retained: true,
-        reason: "connected",
-      });
-    }
+    applySnapshot();
 
     return () => {
+      shell.removeEventListener("nimi:ready", applySnapshot);
       shell.removeEventListener("nimi:scope-change", onScopeChange);
       shell.removeEventListener("nimi:revoked", onRevoked);
       shell.removeEventListener("nimi:disconnected", onDisconnected);

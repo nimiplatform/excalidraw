@@ -28,6 +28,20 @@ export type RequireNimiRuntimeFn = (
 
 let requireRuntimeOverride: RequireNimiRuntimeFn | null = null;
 let shellOverride: NimiShellElement | null = null;
+let sessionInvalidationEpoch = 0;
+
+/**
+ * Monotonic counter incremented whenever the current Nimi scope is
+ * disconnected, revoked, cleared, or replaced by a different connection/view.
+ */
+export function getNimiSessionInvalidationEpoch(): number {
+  return sessionInvalidationEpoch;
+}
+
+export function bumpNimiSessionInvalidationEpoch(): number {
+  sessionInvalidationEpoch += 1;
+  return sessionInvalidationEpoch;
+}
 
 /**
  * Test seam for injecting a mock `requireNimiRuntime` without mutating global DOM.
@@ -51,7 +65,38 @@ export function getActiveNimiShell(): NimiShellElement | null {
 }
 
 export function getPassiveNimiScope(): NimiAppScope | null {
-  return getActiveNimiShell()?.scope ?? null;
+  const snapshot = getActiveNimiShell()?.snapshot;
+  if (snapshot) {
+    if (snapshot.revoked) {
+      return null;
+    }
+    const scope = snapshot.view?.scope ?? null;
+    return scope && !scope.signal.aborted ? scope : null;
+  }
+  const scope = getActiveNimiShell()?.scope ?? null;
+  return scope && !scope.signal.aborted ? scope : null;
+}
+
+export function isNimiSessionRevoked(): boolean {
+  return Boolean(getActiveNimiShell()?.snapshot?.revoked);
+}
+
+/**
+ * Validates that `scope` is non-aborted and matches the current non-revoked
+ * `<nimi-shell>` snapshot view, returning the stable `snapshot.view.viewKey`.
+ */
+export function resolveAdmittedNimiViewKey(scope: NimiAppScope): string | null {
+  if (scope.signal.aborted) {
+    return null;
+  }
+  const snapshot = getActiveNimiShell()?.snapshot;
+  if (snapshot) {
+    if (snapshot.revoked || snapshot.view?.scope !== scope) {
+      return null;
+    }
+    return snapshot.view.viewKey;
+  }
+  return requireRuntimeOverride ? scope.viewKey : null;
 }
 
 export function isActiveNimiSlotReady(slotId: NimiSlotId): boolean {

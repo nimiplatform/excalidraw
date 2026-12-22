@@ -579,6 +579,9 @@ export async function runNimiCanvasIllustration(options: {
     let primaryArtifact = pickPrimaryImageArtifact(job.artifacts);
     if (!primaryArtifact) {
       const refreshed = await scope.client.ai.scenarioJobs.get(job.jobId);
+      if (cancelled || options.signal?.aborted || scope.signal.aborted) {
+        return { ok: false, cancelled: true };
+      }
       primaryArtifact = pickPrimaryImageArtifact(refreshed.job.artifacts);
     }
 
@@ -597,6 +600,9 @@ export async function runNimiCanvasIllustration(options: {
       const fetched = await scope.client.ai.artifacts.read(
         primaryArtifact.artifactId,
       );
+      if (cancelled || options.signal?.aborted || scope.signal.aborted) {
+        return { ok: false, cancelled: true };
+      }
       bytes = fetched.bytes;
       mimeType = fetched.mimeType || mimeType;
     }

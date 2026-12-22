@@ -17,7 +17,14 @@ import type {
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
 
-import { guardNimiRuntime, isNimiConnectionRequiredResult } from "./runtime";
+import {
+  getNimiSessionInvalidationEpoch,
+  guardNimiRuntime,
+  isNimiConnectionRequiredResult,
+  isNimiSessionRevoked,
+  NIMI_CONNECTION_REQUIRED_REASON_CODE,
+  resolveAdmittedNimiViewKey,
+} from "./runtime";
 
 import type {
   NimiAppScope,
@@ -184,6 +191,30 @@ async function writeIndexToStorage(
   );
 }
 
+function createStaleScopeBlockedResult(): NimiRequireRuntimeBlockedResult {
+  return {
+    ok: false,
+    reason: isNimiSessionRevoked() ? "revoked" : "disconnected",
+    reasonCode: NIMI_CONNECTION_REQUIRED_REASON_CODE,
+    prompted: false,
+  };
+}
+
+function beginScopedStorageOp(
+  scope: NimiAppScope,
+): { readonly isCurrent: () => boolean } | null {
+  const viewKey = resolveAdmittedNimiViewKey(scope);
+  if (!viewKey) {
+    return null;
+  }
+  const startEpoch = getNimiSessionInvalidationEpoch();
+  return {
+    isCurrent: () =>
+      getNimiSessionInvalidationEpoch() === startEpoch &&
+      resolveAdmittedNimiViewKey(scope) === viewKey,
+  };
+}
+
 /**
  * Passively reads the saved drawing index using an already-connected scope.
  * Never triggers Nimi Center or login prompts on its own.
@@ -216,10 +247,20 @@ export async function listNimiDrawingsOnDemand(): Promise<
       error: new Error("Nimi PC storage unavailable."),
     };
   }
+  const op = beginScopedStorageOp(guard.scope);
+  if (!op) {
+    return { ok: false, blocked: createStaleScopeBlockedResult() };
+  }
   try {
     const drawings = await readIndexFromStorage(guard.scope.client.storage);
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     return { ok: true, data: drawings };
   } catch (error) {
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     return {
       ok: false,
       error: error instanceof Error ? error : new Error(String(error)),
@@ -257,6 +298,11 @@ export async function saveDrawingToNimiPC(input: {
     };
   }
 
+  const op = beginScopedStorageOp(guard.scope);
+  if (!op) {
+    return { ok: false, blocked: createStaleScopeBlockedResult() };
+  }
+
   const storage = guard.scope.client.storage;
   const now = new Date().toISOString();
   const cleanTitle = input.title.trim() || "Untitled Whiteboard";
@@ -264,6 +310,9 @@ export async function saveDrawingToNimiPC(input: {
 
   try {
     const existingList = await readIndexFromStorage(storage);
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     const existing = input.existingId
       ? existingList.find((item) => item.id === input.existingId)
       : undefined;
@@ -286,6 +335,9 @@ export async function saveDrawingToNimiPC(input: {
       mediaType: "application/json",
       overwrite: true,
     });
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
 
     const saved: NimiSavedDrawingMeta = {
       id,
@@ -303,6 +355,9 @@ export async function saveDrawingToNimiPC(input: {
       ...existingList.filter((item) => item.id !== id),
     ];
     await writeIndexToStorage(storage, nextDrawings, now);
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
 
     return {
       ok: true,
@@ -312,6 +367,9 @@ export async function saveDrawingToNimiPC(input: {
       },
     };
   } catch (error) {
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     return {
       ok: false,
       error: error instanceof Error ? error : new Error(String(error)),
@@ -347,11 +405,19 @@ export async function loadDrawingFromNimiPC(
     };
   }
 
+  const op = beginScopedStorageOp(guard.scope);
+  if (!op) {
+    return { ok: false, blocked: createStaleScopeBlockedResult() };
+  }
+
   try {
     const { text } = await readAssetUtf8(
       guard.scope.client.storage.assets,
       meta.assetPath,
     );
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     const parsed = JSON.parse(text) as {
       type?: unknown;
       elements?: readonly ExcalidrawElement[];
@@ -393,6 +459,9 @@ export async function loadDrawingFromNimiPC(
       },
     };
   } catch (error) {
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     return {
       ok: false,
       error: error instanceof Error ? error : new Error(String(error)),
@@ -420,20 +489,40 @@ export async function deleteDrawingFromNimiPC(
     };
   }
 
+  const op = beginScopedStorageOp(guard.scope);
+  if (!op) {
+    return { ok: false, blocked: createStaleScopeBlockedResult() };
+  }
+
   const storage = guard.scope.client.storage;
   try {
     try {
       await storage.assets.remove(meta.assetPath);
     } catch (error) {
+      if (!op.isCurrent()) {
+        return { ok: false, blocked: createStaleScopeBlockedResult() };
+      }
       if (!isNimiStorageNotFoundError(error)) {
         throw error;
       }
     }
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     const existingList = await readIndexFromStorage(storage);
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     const nextDrawings = existingList.filter((item) => item.id !== meta.id);
     await writeIndexToStorage(storage, nextDrawings, new Date().toISOString());
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     return { ok: true, data: nextDrawings };
   } catch (error) {
+    if (!op.isCurrent()) {
+      return { ok: false, blocked: createStaleScopeBlockedResult() };
+    }
     return {
       ok: false,
       error: error instanceof Error ? error : new Error(String(error)),

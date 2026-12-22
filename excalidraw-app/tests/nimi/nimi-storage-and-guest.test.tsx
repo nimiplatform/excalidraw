@@ -48,7 +48,9 @@ function createInMemoryNimiStorageScope(
   scope: NimiAppScope;
   jsonStore: Map<string, unknown>;
   assetStore: Map<string, Uint8Array>;
+  readJsonSpy: ReturnType<typeof vi.fn>;
   writeJsonSpy: ReturnType<typeof vi.fn>;
+  assetReadSpy: ReturnType<typeof vi.fn>;
   assetWriteSpy: ReturnType<typeof vi.fn>;
 } {
   const jsonStore = new Map<string, unknown>();
@@ -167,7 +169,15 @@ function createInMemoryNimiStorageScope(
     },
   } as unknown as NimiAppScope;
 
-  return { scope, jsonStore, assetStore, writeJsonSpy, assetWriteSpy };
+  return {
+    scope,
+    jsonStore,
+    assetStore,
+    readJsonSpy: readJson,
+    writeJsonSpy,
+    assetReadSpy: assetRead,
+    assetWriteSpy,
+  };
 }
 
 describe("Nimi Non-Intrusive Lifecycle, PC Storage & v2 Contracts", () => {
@@ -230,6 +240,234 @@ describe("Nimi Non-Intrusive Lifecycle, PC Storage & v2 Contracts", () => {
     expect(assetWriteSpy).not.toHaveBeenCalled();
     expect(container.textContent ?? "").not.toMatch(/Local Guest Draft/i);
     expect(container.textContent ?? "").not.toMatch(/Save Guest Draft/i);
+  });
+
+  it("retains the active drawing across connections in the mounted view and clears it on a view switch", async () => {
+    const host = render(<div />);
+    const shell = host.container.ownerDocument.createElement("nimi-shell");
+    host.container.appendChild(shell);
+    const first = createInMemoryNimiStorageScope("connection-1");
+    const second = createInMemoryNimiStorageScope("connection-2");
+    const other = createInMemoryNimiStorageScope("connection-3");
+    const publish = (scope: NimiAppScope | null, viewKey: string) => {
+      Object.assign(shell, {
+        scope,
+        snapshot: {
+          revoked: false,
+          identity: { status: "signed-in", viewKey: "identity-1" },
+          view: { scope, viewKey },
+        },
+      });
+    };
+    const change = (scope: NimiAppScope | null, viewKey: string) => {
+      shell.dispatchEvent(
+        new CustomEvent("nimi:scope-change", {
+          detail: {
+            scope,
+            viewKey,
+            retained: viewKey === "web-1",
+            reason: scope ? "connected" : "transient-disconnect",
+          },
+        }),
+      );
+    };
+    publish(first.scope, "web-1");
+    render(<NimiShellHost surfaceTone="light" />);
+    await waitFor(() =>
+      expect(appJotaiStore.get(nimiSessionAtom).drawingsLoading).toBe(false),
+    );
+    expect(appJotaiStore.get(nimiSessionAtom).viewKey).toBe("web-1");
+    appJotaiStore.set(nimiSessionAtom, (prev) => ({
+      ...prev,
+      activeDrawingId: "diagram-1",
+      hasUnsavedChanges: true,
+    }));
+    publish(null, "web-1");
+    change(null, "web-1");
+    publish(second.scope, "web-1");
+    change(second.scope, "web-1");
+    change(first.scope, "stale-view");
+    await waitFor(() =>
+      expect(appJotaiStore.get(nimiSessionAtom).drawingsLoading).toBe(false),
+    );
+    expect(appJotaiStore.get(nimiSessionAtom)).toMatchObject({
+      connected: true,
+      viewKey: "web-1",
+      activeDrawingId: "diagram-1",
+      hasUnsavedChanges: true,
+    });
+    publish(other.scope, "web-2");
+    change(other.scope, "web-2");
+    expect(appJotaiStore.get(nimiSessionAtom).activeDrawingId).toBeNull();
+    expect(appJotaiStore.get(nimiSessionAtom).hasUnsavedChanges).toBe(true);
+    await waitFor(() =>
+      expect(appJotaiStore.get(nimiSessionAtom).drawingsLoading).toBe(false),
+    );
+  });
+
+  it("clears private session on initially revoked mount and stops in-flight saves/loads on revocation or view switch", async () => {
+    window.localStorage.setItem(
+      "excalidraw",
+      JSON.stringify([{ id: "local-draft" }]),
+    );
+
+    const host = render(<div />);
+    const shell = host.container.ownerDocument.createElement("nimi-shell");
+    host.container.appendChild(shell);
+    setNimiShellOverride(shell as unknown as NimiShellElement);
+
+    // 1. Initial mount with snapshot.revoked === true clears private state immediately without wiping localStorage.
+    appJotaiStore.set(nimiSessionAtom, {
+      ...INITIAL_NIMI_SESSION_STATE,
+      connected: true,
+      viewKey: "web-revoked",
+      activeDrawingId: "stale-id",
+      drawings: [
+        {
+          id: "stale-id",
+          title: "Stale Drawing",
+          assetPath: "excalidraw/v1/drawings/stale-id.excalidraw",
+          elementCount: 1,
+          sizeBytes: 32,
+          sha256: "sha256:aaa",
+          createdAt: "2026-12-18T00:00:00.000Z",
+          updatedAt: "2026-12-18T00:00:00.000Z",
+        },
+      ],
+    });
+    Object.assign(shell, {
+      scope: null,
+      snapshot: {
+        revoked: true,
+        identity: { status: "signed-in", viewKey: "identity-1" },
+        view: null,
+      },
+    });
+    render(<NimiShellHost surfaceTone="light" />);
+    expect(appJotaiStore.get(nimiSessionAtom)).toMatchObject({
+      connected: false,
+      viewKey: null,
+      activeDrawingId: null,
+      drawings: [],
+    });
+    expect(window.localStorage.getItem("excalidraw")).toBe(
+      JSON.stringify([{ id: "local-draft" }]),
+    );
+
+    // 2. Mid-flight save stops before writing index when session is revoked.
+    const accountA = createInMemoryNimiStorageScope("connection-save-1");
+    let releaseReadA!: () => void;
+    const origReadJson = accountA.readJsonSpy.getMockImplementation()!;
+    accountA.readJsonSpy.mockImplementationOnce(async (path: string) => {
+      await new Promise<void>((resolve) => {
+        releaseReadA = resolve;
+      });
+      return origReadJson(path);
+    });
+    Object.assign(shell, {
+      scope: accountA.scope,
+      snapshot: {
+        revoked: false,
+        identity: { status: "signed-in", viewKey: "identity-1" },
+        view: { scope: accountA.scope, viewKey: "web-A" },
+      },
+    });
+    setNimiRuntimeOverride(async () => ({ ok: true, scope: accountA.scope }));
+
+    const pendingSave = saveDrawingToNimiPC({
+      title: "Revoked Mid-Flight",
+      elements: [],
+      appState: {} as any,
+      files: {},
+    });
+    await waitFor(() => expect(releaseReadA).toBeDefined());
+
+    Object.assign(shell, {
+      scope: null,
+      snapshot: {
+        revoked: true,
+        identity: { status: "signed-in", viewKey: "identity-1" },
+        view: null,
+      },
+    });
+    shell.dispatchEvent(new CustomEvent("nimi:revoked"));
+    releaseReadA();
+
+    const saveRes = await pendingSave;
+    expect(saveRes.ok).toBe(false);
+    if (!saveRes.ok && "blocked" in saveRes) {
+      expect(saveRes.blocked.reason).toBe("revoked");
+    } else {
+      throw new Error("Expected revoked blocked result");
+    }
+    expect(accountA.assetWriteSpy).not.toHaveBeenCalled();
+    expect(accountA.writeJsonSpy).not.toHaveBeenCalled();
+
+    // 3. Mid-flight load stops and refuses to return Account A's drawing if account switched to Account B.
+    const accountA2 = createInMemoryNimiStorageScope("connection-load-a");
+    const accountB = createInMemoryNimiStorageScope("connection-load-b");
+    Object.assign(shell, {
+      scope: accountA2.scope,
+      snapshot: {
+        revoked: false,
+        identity: { status: "signed-in", viewKey: "identity-1" },
+        view: { scope: accountA2.scope, viewKey: "web-A" },
+      },
+    });
+    setNimiRuntimeOverride(async () => ({ ok: true, scope: accountA2.scope }));
+    const savedA = await saveDrawingToNimiPC({
+      title: "Secret Account A Board",
+      elements: [],
+      appState: { viewBackgroundColor: "#ffffff" } as any,
+      files: {},
+    });
+    expect(savedA.ok).toBe(true);
+    if (!savedA.ok) {
+      throw new Error("Expected seed save");
+    }
+
+    let releaseAssetReadA!: () => void;
+    const origAssetRead = accountA2.assetReadSpy.getMockImplementation()!;
+    accountA2.assetReadSpy.mockImplementationOnce(
+      async (input: { relativePath: string }) => {
+        await new Promise<void>((resolve) => {
+          releaseAssetReadA = resolve;
+        });
+        return origAssetRead(input);
+      },
+    );
+
+    const pendingLoad = loadDrawingFromNimiPC(savedA.data.saved);
+    await waitFor(() => expect(releaseAssetReadA).toBeDefined());
+
+    // Switch to Account B while Account A's drawing read is still in flight.
+    Object.assign(shell, {
+      scope: accountB.scope,
+      snapshot: {
+        revoked: false,
+        identity: { status: "signed-in", viewKey: "identity-2" },
+        view: { scope: accountB.scope, viewKey: "web-B" },
+      },
+    });
+    shell.dispatchEvent(
+      new CustomEvent("nimi:scope-change", {
+        detail: {
+          scope: accountB.scope,
+          viewKey: "web-B",
+          retained: false,
+          reason: "connected",
+        },
+      }),
+    );
+    releaseAssetReadA();
+
+    const loadRes = await pendingLoad;
+    expect(loadRes.ok).toBe(false);
+    if (!loadRes.ok && "blocked" in loadRes) {
+      expect(loadRes.blocked.reason).toBe("disconnected");
+    } else {
+      throw new Error("Expected blocked result after account switch");
+    }
   });
 
   it("preserves user working state, drawings cache, and localStorage on transient nimi:scope-change disconnect", async () => {

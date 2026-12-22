@@ -4,7 +4,11 @@ import {
   listNimiDrawingsPassive,
   type NimiSavedDrawingMeta,
 } from "./pc-storage";
-import { nimiActiveTasks } from "./runtime";
+import {
+  bumpNimiSessionInvalidationEpoch,
+  isNimiSessionRevoked,
+  nimiActiveTasks,
+} from "./runtime";
 
 import type {
   NimiAppScope,
@@ -40,6 +44,7 @@ export const nimiSessionAtom = atom<NimiSessionState>(
 );
 
 let latestScopeEpoch = 0;
+let activeScope: NimiAppScope | null = null;
 
 export interface NimiScopeChangeInput {
   readonly scope: NimiAppScope | null;
@@ -57,7 +62,11 @@ export function isTransientNimiScopeLoss(detail: {
   readonly retained?: boolean;
   readonly reason?: NimiScopeChangeReason;
 }): boolean {
-  if (detail.reason === "signed-out" || detail.reason === "revoked") {
+  if (
+    detail.reason === "signed-out" ||
+    detail.reason === "revoked" ||
+    detail.reason === "session-changed"
+  ) {
     return false;
   }
   if (detail.retained === true || detail.reason === "transient-disconnect") {
@@ -75,6 +84,8 @@ export function isTransientNimiScopeLoss(detail: {
  */
 export function abortNimiTasksOnTransientDisconnect(): void {
   latestScopeEpoch += 1;
+  bumpNimiSessionInvalidationEpoch();
+  activeScope = null;
   nimiActiveTasks.abortAll();
   appJotaiStore.set(nimiSessionAtom, (prev) => ({
     ...prev,
@@ -90,6 +101,8 @@ export function abortNimiTasksOnTransientDisconnect(): void {
  */
 export function clearNimiSessionOnDisconnect(): void {
   latestScopeEpoch += 1;
+  bumpNimiSessionInvalidationEpoch();
+  activeScope = null;
   nimiActiveTasks.abortAll();
   appJotaiStore.set(nimiSessionAtom, (prev) => ({
     ...INITIAL_NIMI_SESSION_STATE,
@@ -119,11 +132,14 @@ export async function handleNimiScopeChange(
   const prev = appJotaiStore.get(nimiSessionAtom);
   const switchedAccount =
     prev.viewKey !== null && viewKey !== null && prev.viewKey !== viewKey;
+  const replacedScope = activeScope !== null && activeScope !== scope;
 
-  if (switchedAccount) {
+  if (switchedAccount || replacedScope) {
+    bumpNimiSessionInvalidationEpoch();
     nimiActiveTasks.abortAll();
   }
 
+  activeScope = scope;
   const epoch = ++latestScopeEpoch;
 
   appJotaiStore.set(nimiSessionAtom, (current) => ({
@@ -135,11 +151,19 @@ export async function handleNimiScopeChange(
     drawingsError: null,
     activeDrawingId: switchedAccount ? null : current.activeDrawingId,
     lastConfirmedSavedAt: switchedAccount ? null : current.lastConfirmedSavedAt,
+    hasUnsavedChanges:
+      switchedAccount && current.activeDrawingId !== null
+        ? true
+        : current.hasUnsavedChanges,
   }));
 
   try {
     const drawings = await listNimiDrawingsPassive(scope);
-    if (epoch !== latestScopeEpoch || scope.signal.aborted) {
+    if (
+      epoch !== latestScopeEpoch ||
+      scope.signal.aborted ||
+      isNimiSessionRevoked()
+    ) {
       return;
     }
     appJotaiStore.set(nimiSessionAtom, (current) => ({
@@ -149,7 +173,11 @@ export async function handleNimiScopeChange(
       drawingsError: null,
     }));
   } catch (error) {
-    if (epoch !== latestScopeEpoch || scope.signal.aborted) {
+    if (
+      epoch !== latestScopeEpoch ||
+      scope.signal.aborted ||
+      isNimiSessionRevoked()
+    ) {
       return;
     }
     appJotaiStore.set(nimiSessionAtom, (current) => ({
