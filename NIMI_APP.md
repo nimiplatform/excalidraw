@@ -32,5 +32,5 @@ All AI routing and provider credentials live in Nimi Center on your Nimi PC—Ex
 ## Help and source
 
 - Adapted repository: https://github.com/nimiplatform/excalidraw
-- Issue tracker and support: https://github.com/nimiplatform/excalidraw/issues
+- Issue tracker and support: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - Upstream Excalidraw project (MIT): https://github.com/excalidraw/excalidraw

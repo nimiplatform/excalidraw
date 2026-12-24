@@ -32,5 +32,5 @@ Excalidraw 是面向 Nimi 桌面端与 Hosted Web 的手绘风格虚拟白板，
 ## 帮助与源码
 
 - 适配仓库：https://github.com/nimiplatform/excalidraw
-- 问题反馈与支持：https://github.com/nimiplatform/excalidraw/issues
+- 问题反馈与支持：[Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - 上游 Excalidraw 项目（MIT）：https://github.com/excalidraw/excalidraw

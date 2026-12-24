@@ -1,3 +1,9 @@
+> **Independent Nimi adaptation** of [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw)
+>
+> Nimi maintains this unofficial fork. No upstream endorsement is implied. [Report issues with this version to Nimi](https://github.com/nimiplatform/nimi/issues).
+>
+> Upstream maintainers are welcome to take over the integration. We honor requests to remove it even when the license allows continued use. [Adaptation policy](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 <p align="center">
   <a href="https://excalidraw.com" target="_blank" rel="noopener">
     <picture>
@@ -145,6 +151,8 @@ Log in to Excalidraw+ and it manages your workspace too: scenes, collections, sh
 - [Development](https://plus.excalidraw.com/docs/sdk/development) and [the codebase](https://plus.excalidraw.com/docs/sdk/codebase/json-schema)
 
 ## Contributing
+
+For the Nimi edition, [report issues to Nimi](https://github.com/nimiplatform/nimi/issues). The following channels are for the original project.
 
 - Missing something or found a bug? [Report here](https://github.com/excalidraw/excalidraw/issues).
 - Want to contribute? Check out our [contribution guide](https://plus.excalidraw.com/docs/sdk/contributing) or let us know on [Discord](https://discord.gg/UexuTaE).
